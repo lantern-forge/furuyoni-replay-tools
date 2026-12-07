@@ -1,0 +1,265 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#15151b">
+<title>录像库</title>
+<style>
+  :root { --bg:#15151b; --panel:#1f1f27; --panel2:#272731; --line:#33333f; --text:#e8e8ec; --dim:#9a9aa6; --gold:#ffd24a; --rank:#d0a8ff; --red:#e5484d; --blue:#9cc8ff; }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html,body { margin:0; background:var(--bg); color:var(--text); font:15px/1.45 -apple-system,"PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif; }
+  button,select,input { font:inherit; color:var(--text); background:var(--panel2); border:1px solid var(--line); border-radius:8px; padding:6px 10px; }
+  button.on { background:#4a3c14; border-color:#8a6d1e; color:var(--gold); }
+  header { position:sticky; top:0; z-index:5; background:rgba(21,21,27,.96); backdrop-filter:blur(6px); border-bottom:1px solid var(--line); padding:8px 10px calc(8px); }
+  .top { display:flex; align-items:center; gap:8px; }
+  .top h1 { font-size:18px; margin:0; flex:1; }
+  .count { color:var(--dim); font-size:13px; }
+  .filters { display:flex; flex-wrap:wrap; gap:6px; margin-top:8px; }
+  .filters select { max-width:46vw; }
+  .filters input[type=search] { flex:1 1 140px; min-width:120px; }
+  .chk { display:flex; align-items:center; gap:4px; color:var(--dim); font-size:14px; }
+  #meg { display:none; margin-top:8px; background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:8px; }
+  #meg.open { display:block; }
+  #meg .modes { display:flex; gap:6px; margin-bottom:8px; }
+  #meg .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(46px,1fr)); gap:6px 4px; }
+  .mchip { text-align:center; font-size:11px; color:var(--dim); opacity:.55; }
+  .mchip img { width:40px; height:45px; display:block; margin:0 auto; }
+  .mchip.on { opacity:1; color:var(--gold); }
+  .mchip.full { opacity:.2; }
+  #meg.none .mchip { opacity:1; }
+  main { padding:8px 8px 40px; }
+  .item { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:8px 10px; margin-bottom:8px; }
+  .item:active { background:var(--panel2); }
+  .meta { color:var(--dim); font-size:13px; display:flex; gap:8px; flex-wrap:wrap; }
+  .meta .note { color:var(--blue); }
+  .meta .fav { color:var(--gold); }
+  .pl { display:flex; align-items:center; gap:8px; margin-top:6px; }
+  .lu { display:flex; gap:2px; flex:none; }
+  .av { position:relative; width:34px; height:38px; flex:none; }
+  .av img { width:100%; height:100%; display:block; }
+  .av.ban img { filter:grayscale(.6) brightness(.55); }
+  .av.ban::before, .av.ban::after { content:""; position:absolute; left:12%; right:12%; top:47%; height:3px; background:var(--red); border-radius:2px; transform:rotate(45deg); }
+  .av.ban::after { transform:rotate(-45deg); }
+  .pname { font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0; }
+  .rank { color:var(--rank); font-size:13px; flex:none; }
+  .win { color:var(--gold); font-size:13px; flex:none; }
+  .empty { color:var(--dim); text-align:center; padding:40px 0; }
+  /* 详情 */
+  .dtop { display:flex; align-items:center; gap:6px; }
+  .dtop .t { flex:1; font-weight:600; text-align:center; font-size:15px; }
+  .dinfo { color:var(--dim); font-size:13px; margin-top:6px; text-align:center; }
+  section.player { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:10px; margin-bottom:10px; }
+  .phead { display:flex; align-items:center; gap:10px; }
+  .big { display:flex; gap:4px; }
+  .big .cell { text-align:center; font-size:12px; color:var(--dim); }
+  .big .cell.ban { color:#ff7070; }
+  .big .av { width:46px; height:52px; margin:0 auto 2px; }
+  .pinfo { min-width:0; }
+  .pinfo .pname { font-size:17px; }
+  .played { color:var(--dim); font-size:13px; }
+  .lbl { color:var(--dim); font-size:12px; margin:10px 0 4px; }
+  .lbl.sp { color:#e0b860; }
+  .cards { display:grid; grid-template-columns:repeat(4,1fr); gap:6px; }
+  @media (min-width:600px) { .cards { grid-template-columns:repeat(7,1fr); } }
+  .card { text-align:center; font-size:11px; color:var(--dim); }
+  .card .ph { aspect-ratio:0.716; background:var(--panel2); border-radius:6px; overflow:hidden; }
+  .card img { width:100%; height:100%; object-fit:contain; display:block; }
+  .card .cn { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; margin-top:2px; }
+  #zoom { position:fixed; inset:0; z-index:20; background:rgba(10,10,14,.97); display:none; overflow:auto; padding:14px; }
+  #zoom.open { display:block; }
+  #zoom .zi { max-width:420px; margin:0 auto; padding-bottom:30px; }
+  #zoom img { width:100%; border-radius:10px; display:block; }
+  #zoom h2 { margin:10px 0 2px; font-size:19px; }
+  #zoom .kind { color:#e0b860; font-size:14px; }
+  #zoom .stats { color:var(--blue); font-size:14px; white-space:pre-line; margin-top:2px; }
+  #zoom .txt { margin-top:8px; font-size:15px; line-height:1.6; white-space:pre-line; }
+  #zoom .close { position:sticky; top:0; float:right; }
+</style>
+</head>
+<body>
+<header id="hdr"></header>
+<main id="main"><div class="empty">读取中…</div></main>
+<div id="zoom" onclick="if(event.target===this)closeZoom()"><div class="zi" id="zi"></div></div>
+<script>
+'use strict';
+let DATA = null, VIEW = [];
+const S = Object.assign({ meg: [], combo: false, season: '', pool: '', rank: -1, rankBoth: true, q: '', fav: false, banned: false },
+  JSON.parse(localStorage.getItem('frc_filters') || '{}'));
+let megOpen = false;
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const save = () => localStorage.setItem('frc_filters', JSON.stringify(S));
+const megName = id => (DATA.megami.find(m => m.id === id) || {}).name || ('#' + id);
+const label = (list, v) => (list.find(o => o.v === v) || {}).label || '';
+const left = r => r.winner === 2 ? 1 : 0;                 // 获胜方在前
+function fmt(t, full) {
+  if (!t) return '?';
+  const d = new Date(t * 1000), p = n => String(n).padStart(2, '0');
+  return (full ? d.getFullYear() + '-' : '') + p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
+}
+function rich(t) {   // 游戏卡牌文字里只有 <color=#..> 和 <b>，其它一律转义
+  return esc(t).replace(/&lt;color=(#[0-9a-fA-F]{3,8})&gt;/g, '<span style="color:$1">').replace(/&lt;\/color&gt;/g, '</span>')
+    .replace(/&lt;(\/?)b&gt;/g, '<$1b>');
+}
+function retryImg(img) {   // 卡面要在游戏里现渲染，第一次可能还没好
+  const n = +(img.dataset.n || 0);
+  if (n >= 8) return;
+  img.dataset.n = n + 1;
+  setTimeout(() => { img.src = img.dataset.src + '?r=' + (n + 1); }, 1200 + n * 800);
+}
+const imgTag = (src, cls) => `<img loading="lazy" ${cls ? 'class="' + cls + '"' : ''} src="${src}" data-src="${src}" onerror="retryImg(this)" alt="">`;
+const avatar = (id, ban) => `<div class="av${ban ? ' ban' : ''}">${imgTag('/img/avatar/' + id + '.png')}</div>`;
+function lineup(p) {
+  const show = p.picked.length ? p.picked : p.played;
+  return show.slice(0, 3).map(id => avatar(id, p.picked.length && p.played.length && !p.played.includes(id))).join('');
+}
+const rankTxt = r => r >= 0 ? `<span class="rank">${esc(DATA.ranks[r] || (r + 1) + '段')}</span>` : '';
+
+// ------------------------------------------------------------ 过滤
+function match(r) {
+  if (S.fav && !r.fav) return false;
+  if (S.season !== '' && r.season !== +S.season) return false;
+  if (S.pool !== '' && r.pool !== +S.pool) return false;
+  if (S.rank >= 0) {
+    const a = r.p[0].rank, b = r.p[1].rank;
+    if (S.rankBoth ? (a < S.rank || b < S.rank) : Math.max(a, b) < S.rank) return false;
+  }
+  if (S.meg.length) {
+    if (S.combo) {
+      const team = S.banned || S.meg.length >= 3;
+      const ok = r.p.some(p => { const set = new Set(team ? p.played.concat(p.picked) : p.played); return S.meg.every(m => set.has(m)); });
+      if (!ok) return false;
+    } else {
+      let have = r.p[0].played.concat(r.p[1].played);
+      if (S.banned) have = have.concat(r.p[0].picked, r.p[1].picked);
+      if (!S.meg.some(m => have.includes(m))) return false;
+    }
+  }
+  const q = S.q.trim().toLowerCase();
+  if (q && !(r.p[0].name.toLowerCase().includes(q) || r.p[1].name.toLowerCase().includes(q) || (r.note || '').toLowerCase().includes(q))) return false;
+  return true;
+}
+
+// ------------------------------------------------------------ 列表页
+function renderHeaderList() {
+  const opt = (list, v) => list.map(o => `<option value="${o.v}" ${String(v) === String(o.v) ? 'selected' : ''}>${esc(o.label)}</option>`).join('');
+  const megLabel = S.meg.length ? `${S.combo ? '组合' : '单选'} ${S.meg.length} 位` : '不限';
+  $('#hdr').innerHTML = `
+    <div class="top"><h1>录像库</h1><span class="count" id="cnt"></span><button onclick="load()">↻</button></div>
+    <div class="filters">
+      <button id="megBtn" class="${S.meg.length || megOpen ? 'on' : ''}" onclick="toggleMeg()">女神：${megLabel} ${megOpen ? '▴' : '▾'}</button>
+      <select onchange="S.season=this.value;upd()"><option value="">赛季：不限</option>${opt(DATA.seasons, S.season)}</select>
+      <select onchange="S.pool=this.value;upd()"><option value="">卡池：不限</option>${opt(DATA.pools, S.pool)}</select>
+      <select onchange="S.rank=+this.value;upd()"><option value="-1">段位：不限</option>${DATA.ranks.map((n, i) => `<option value="${i}" ${S.rank === i ? 'selected' : ''}>${n}及以上</option>`).join('')}</select>
+      ${S.rank >= 0 ? `<select onchange="S.rankBoth=this.value==='1';upd()"><option value="1" ${S.rankBoth ? 'selected' : ''}>双方都是</option><option value="0" ${S.rankBoth ? '' : 'selected'}>任一方是</option></select>` : ''}
+      <input type="search" placeholder="搜索玩家 / 备注" value="${esc(S.q)}" oninput="S.q=this.value;save();renderList()">
+      <label class="chk"><input type="checkbox" ${S.fav ? 'checked' : ''} onchange="S.fav=this.checked;upd()">只看收藏</label>
+      <label class="chk"><input type="checkbox" ${S.banned ? 'checked' : ''} onchange="S.banned=this.checked;upd()">含被禁女神</label>
+    </div>
+    <div id="meg" class="${megOpen ? 'open' : ''} ${S.meg.length ? '' : 'none'}">
+      <div class="modes">
+        <button class="${S.meg.length ? '' : 'on'}" onclick="S.meg=[];upd()">不限</button>
+        <button class="${S.combo ? 'on' : ''}" onclick="setCombo(true)">组合</button>
+        <button class="${S.combo ? '' : 'on'}" onclick="setCombo(false)">单选</button>
+      </div>
+      <div class="grid">${DATA.megami.map(m => {
+        const on = S.meg.includes(m.id), full = S.combo && !on && S.meg.length >= 3;
+        return `<div class="mchip ${on ? 'on' : ''} ${full ? 'full' : ''}" onclick="pickMeg(${m.id})"><img loading="lazy" src="/img/avatar/${m.id}.png" data-src="/img/avatar/${m.id}.png" onerror="retryImg(this)" alt="">${esc(m.name)}</div>`;
+      }).join('')}</div>
+    </div>`;
+}
+function toggleMeg() { megOpen = !megOpen; renderHeaderList(); }
+function setCombo(c) { S.combo = c; if (c && S.meg.length > 3) S.meg = S.meg.slice(0, 3); upd(); }
+function pickMeg(id) {
+  const i = S.meg.indexOf(id);
+  if (i >= 0) S.meg.splice(i, 1);
+  else if (!(S.combo && S.meg.length >= 3)) S.meg.push(id);
+  upd();
+}
+function upd() { save(); renderHeaderList(); renderList(); }
+function renderList() {
+  VIEW = DATA.replays.filter(match);
+  const c = $('#cnt'); if (c) c.textContent = `${VIEW.length} / ${DATA.replays.length}`;
+  if (!VIEW.length) { $('#main').innerHTML = `<div class="empty">${DATA.scanning ? '正在读取录像…' : '没有符合条件的录像'}</div>`; return; }
+  $('#main').innerHTML = VIEW.map(r => {
+    const a = left(r), order = [a, 1 - a];
+    const res = r.bad ? '读取失败' : !r.ended ? '未完' : r.winner === 0 ? '平局' : '';
+    return `<div class="item" onclick="location.hash='#/r/${encodeURIComponent(r.id)}'">
+      <div class="meta"><span>${fmt(r.time)}</span><span>${esc(label(DATA.pools, r.pool))}</span><span>${esc(label(DATA.rules, r.rule))}</span>
+        ${res ? `<span>${res}</span>` : ''}${r.fav ? '<span class="fav">★</span>' : ''}${r.note ? `<span class="note">${esc(r.note)}</span>` : ''}</div>
+      ${order.map(i => { const p = r.p[i]; return `<div class="pl"><div class="lu">${lineup(p)}</div><span class="pname">${esc(p.name)}</span>${rankTxt(p.rank)}${r.winner === i + 1 ? '<span class="win">胜</span>' : ''}</div>`; }).join('')}
+    </div>`;
+  }).join('');
+}
+
+// ------------------------------------------------------------ 详情页
+let CUR = null;
+async function renderDetail(id) {
+  const idx = VIEW.findIndex(r => r.id === id);
+  const prev = idx > 0 ? VIEW[idx - 1].id : null, next = idx >= 0 && idx < VIEW.length - 1 ? VIEW[idx + 1].id : null;
+  const nav = (t, target) => target ? `<button onclick="location.replace('#/r/${encodeURIComponent(target)}')">${t}</button>` : `<button disabled style="opacity:.3">${t}</button>`;
+  const base = DATA.replays.find(r => r.id === id);
+  $('#hdr').innerHTML = `<div class="dtop"><button onclick="history.length>1?history.back():(location.hash='')">‹ 列表</button>
+    <span class="t">${base ? fmt(base.time, true) : ''}</span>${nav('上一个', prev)}${nav('下一个', next)}</div>
+    ${base ? `<div class="dinfo">${[label(DATA.rules, base.rule), label(DATA.pools, base.pool), label(DATA.seasons, base.season)].filter(x => x).map(esc).join(' · ')}${idx >= 0 ? ` · ${idx + 1}/${VIEW.length}` : ''}</div>` : ''}`;
+  $('#main').innerHTML = '<div class="empty">读取牌组…</div>';
+  window.scrollTo(0, 0);
+  let d;
+  try { d = await (await fetch('/api/replay/' + encodeURIComponent(id))).json(); } catch (e) { d = null; }
+  if (location.hash !== '#/r/' + encodeURIComponent(id)) return;
+  if (!d) { $('#main').innerHTML = '<div class="empty">读不到这个录像</div>'; return; }
+  CUR = d;
+  const a = left(d), order = [a, 1 - a];
+  $('#main').innerHTML = (d.note ? `<div class="dinfo" style="color:var(--blue);margin-bottom:8px">${esc(d.note)}</div>` : '') + order.map(i => {
+    const p = d.p[i], deck = d.decks[i];
+    const show = p.picked.length ? p.picked : p.played;
+    const big = show.slice(0, 3).map(id => { const ban = p.picked.length && p.played.length && !p.played.includes(id);
+      return `<div class="cell ${ban ? 'ban' : ''}">${avatar(id, ban)}${esc(megName(id))}</div>`; }).join('');
+    const cards = list => list.map(n => `<div class="card" onclick="zoom('${n}')"><div class="ph">${imgTag('/img/card/' + n + '.jpg')}</div><div class="cn">${esc((d.cards[n] || {}).name || n)}</div></div>`).join('');
+    return `<section class="player">
+      <div class="phead"><div class="big">${big}</div>
+        <div class="pinfo"><div style="display:flex;gap:6px;align-items:center"><span class="pname">${esc(p.name)}</span>${rankTxt(p.rank)}${d.winner === i + 1 ? '<span class="win">胜</span>' : ''}</div>
+        <div class="played">出场：${p.played.map(megName).map(esc).join(' / ')}</div></div></div>
+      ${deck.normal.length + deck.special.length === 0 ? `<div class="lbl">（读不到牌组${d.deckError ? '：' + esc(d.deckError) : ''}）</div>` :
+        `<div class="lbl">通常牌</div><div class="cards">${cards(deck.normal)}</div><div class="lbl sp">王牌</div><div class="cards">${cards(deck.special)}</div>`}
+    </section>`;
+  }).join('');
+}
+function zoom(n) {
+  const c = (CUR && CUR.cards[n]) || {};
+  $('#zi').innerHTML = `<button class="close" onclick="closeZoom()">✕</button>${imgTag('/img/card/' + n + '.jpg')}
+    <h2>${esc(c.name || n)}</h2>${c.kind ? `<div class="kind">${esc(c.kind)}</div>` : ''}${c.stats ? `<div class="stats">${esc(c.stats)}</div>` : ''}
+    <div class="txt">${c.text ? rich(c.text) : '<span style="color:var(--dim)">（无效果文字）</span>'}</div>`;
+  $('#zoom').classList.add('open');
+  history.pushState({ zoom: 1 }, '');
+}
+function closeZoom() { if ($('#zoom').classList.contains('open')) history.back(); }
+window.addEventListener('popstate', () => $('#zoom').classList.remove('open'));
+
+// ------------------------------------------------------------ 路由
+function route() {
+  if (!DATA) return;
+  const m = location.hash.match(/^#\/r\/(.+)$/);
+  $('#zoom').classList.remove('open');
+  if (m) renderDetail(decodeURIComponent(m[1]));
+  else { renderHeaderList(); renderList(); }
+}
+async function load() {
+  try {
+    const r = await fetch('/api/list');
+    if (!r.ok) throw new Error(r.status);
+    DATA = await r.json();
+  } catch (e) {
+    $('#main').innerHTML = '<div class="empty">连不上游戏（游戏要开着，手机和电脑在同一个 WiFi）</div>';
+    return;
+  }
+  S.meg = S.meg.filter(id => DATA.megami.some(m => m.id === id));
+  route();
+  if (DATA.scanning) setTimeout(load, 2000);
+}
+window.addEventListener('hashchange', route);
+load();
+</script>
+</body>
+</html>

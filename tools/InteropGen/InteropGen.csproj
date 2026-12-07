@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net6.0</TargetFramework>
+    <Nullable>disable</Nullable>
+    <GameDir Condition="'$(GameDir)' == ''">$(MSBuildThisFileDirectory)..\..\..\Furuyoni Digital</GameDir>
+    <Core>$(GameDir)\BepInEx\core</Core>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="$(Core)\Il2CppInterop.Generator.dll" />
+    <Reference Include="$(Core)\Il2CppInterop.Common.dll" />
+    <Reference Include="$(Core)\AsmResolver.dll" />
+    <Reference Include="$(Core)\AsmResolver.DotNet.dll" />
+    <Reference Include="$(Core)\AsmResolver.PE.dll" />
+    <Reference Include="$(Core)\AsmResolver.PE.File.dll" />
+    <Reference Include="$(Core)\Iced.dll" />
+    <Reference Include="$(Core)\Disarm.dll" />
+    <Reference Include="$(Core)\Mono.Cecil.dll" />
+    <Reference Include="$(GameDir)\dotnet\Microsoft.Extensions.Logging.Abstractions.dll" />
+  </ItemGroup>
+</Project>
