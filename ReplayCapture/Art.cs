@@ -25,12 +25,19 @@ namespace FuruyoniReplayCapture
             try { return s != null && !s.WasCollected && s.texture != null; } catch { return false; }
         }
 
+        private static readonly Dictionary<int, float> AvatarMissAt = new();
+
         public static Sprite Avatar(int charaId)
         {
-            if (Avatars.TryGetValue(charaId, out var s) && (s == null || Alive(s))) return s;
+            if (Avatars.TryGetValue(charaId, out var s) && Alive(s)) return s;
+            // 取不到的过 2 秒再试（比如切换游戏语言后资源在重新加载），不要永久记成“没有”
+            float now = Time.realtimeSinceStartup;
+            if (AvatarMissAt.TryGetValue(charaId, out var t) && now - t < 2f) return null;
             try { s = ResourceUtility.GetAvatarSprite(charaId); } catch { s = null; }
-            Avatars[charaId] = s;
-            return s;
+            if (Alive(s)) { Avatars[charaId] = s; AvatarMissAt.Remove(charaId); return s; }
+            Avatars.Remove(charaId);
+            AvatarMissAt[charaId] = now;
+            return null;
         }
 
         private static readonly Dictionary<string, float> CardRequested = new();
@@ -90,6 +97,9 @@ namespace FuruyoniReplayCapture
 
         public class CardInfo { public string Kind = "", Stats = "", Text = ""; }
         private static readonly Dictionary<string, CardInfo> Infos = new();
+
+        /// <summary>游戏切换语言后清掉卡名/效果文字缓存，重新从本地化表读。</summary>
+        public static void ClearTextCache() { CardNames.Clear(); Infos.Clear(); }
 
         // 樱花结晶区域代号 → 中文（游戏卡牌文字里用 $编号:X→Y:数量$ 表示结晶移动）
         private static readonly Dictionary<string, string> Zones = new()
@@ -182,7 +192,10 @@ namespace FuruyoniReplayCapture
             return string.Join("\n", outLines);
         }
 
-        /// <summary>分段标记 [[ 名称:参数 → 中文。</summary>
+        /// <summary>
+        /// 分段标记 [[ 名称:参数 → 中文。标记里不要放半角空格：IMGUI 自动换行优先在空格处断行，
+        /// 后面紧跟一长段没有空格的中文时，会在“【機巧”后面就换行。
+        /// </summary>
         private static string Marker(string name, string arg)
         {
             switch (name)
@@ -191,18 +204,18 @@ namespace FuruyoniReplayCapture
                 case "Resurgence": return arg == "Imd" ? "【即再起】" : "【再起】";
                 case "KiKou":
                 {
-                    var g = new System.Text.StringBuilder("【機巧 ");
+                    var g = new System.Text.StringBuilder("【機巧");
                     foreach (var ch in arg) { if (char.IsDigit(ch) || ch == ',') break; g.Append(Gears.TryGetValue(ch, out var s) ? s : ch.ToString()); }
                     return g.Append("】").ToString();
                 }
                 case "KinKi":
                 {
                     var digits = new string(arg.TakeWhile(char.IsDigit).ToArray());
-                    return $"【禁忌 {digits}】";
+                    return $"【禁忌{digits}】";
                 }
-                case "Plan": return arg == "Divine" ? "【神算】" : arg == "Devious" ? "【鬼謀】" : $"【計略 {arg}】";
-                case "CP": return $"【CP {arg}】";
-                default: return $"【{name}{(arg.Length > 0 ? " " + arg : "")}】";
+                case "Plan": return arg == "Divine" ? "【神算】" : arg == "Devious" ? "【鬼謀】" : $"【計略：{arg}】";
+                case "CP": return $"【CP{arg}】";
+                default: return $"【{name}{(arg.Length > 0 ? "：" + arg : "")}】";
             }
         }
 

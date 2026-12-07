@@ -557,24 +557,35 @@ namespace FuruyoniReplayCapture
             float ch = cw / aspect;
             float cx = ix;
             Text(R(cx, cy - 20, 200, 18), "<color=#a0a0a0>通常牌</color>", 13);
-            for (int k = 0; k < normals.Length; k++) { DrawCard(normals[k], cx, cy, cw, ch); cx += cw + gap; }
+            for (int k = 0; k < normals.Length; k++) { DrawCard(normals[k], e.Season, cx, cy, cw, ch); cx += cw + gap; }
             cx += groupGap - gap;
             Text(R(cx, cy - 20, 200, 18), "<color=#e0b860>王牌</color>", 13);
-            for (int k = 0; k < specials.Length; k++) { DrawCard(specials[k], cx, cy, cw, ch); cx += cw + gap; }
+            for (int k = 0; k < specials.Length; k++) { DrawCard(specials[k], e.Season, cx, cy, cw, ch); cx += cw + gap; }
         }
 
-        private static void DrawCard(string num, float x, float y, float w, float h)
+        private static readonly Color ChangedBg = new(0.55f, 0.12f, 0.08f, 0.92f);
+
+        private static void DrawCard(string num, int season, float x, float y, float w, float h)
         {
             var r = R(x, y, w, h);
             var sp = Art.Card(num);
             var face = CardRenderer.Get(num);       // 游戏卡面（带文字），渲染好之前先显示卡图
             if (face != null) GUI.DrawTexture(r, face, ScaleMode.ScaleToFit, true);
+            else if (CardRenderer.OnDiskCached(num)) Art.Fill(r, new Color(1, 1, 1, 0.06f));   // 硬盘缓存一两帧就读出来：先空着，不闪一下纯插画
             else if (sp != null) Art.Draw(r, sp);
             else { Art.Fill(r, new Color(1, 1, 1, 0.08f)); Text(R(x + 2, y + 2, w - 4, h - 4), num, 10, TextAnchor.MiddleCenter); }
+            // 之后的赛季改订过的卡：卡面顶部标一条“S2-1已改动”
+            string changed = CardVersions.ChangedTag(num, season);
+            if (changed != null)
+            {
+                Art.Fill(R(x, y + 2, w, 20), ChangedBg);
+                Text(R(x, y + 2, w, 20), $"<b>{changed}</b>", 12, TextAnchor.MiddleCenter);
+            }
             Text(R(x - 4, y + h + 2, w + 8, 20), Art.CardName(num), 12, TextAnchor.UpperCenter);
-            if (r.Contains(Event.current.mousePosition)) { _hoverCard = num; Art.Frame(r, Gold, Mathf.Max(1, 2 * U)); }
+            if (r.Contains(Event.current.mousePosition)) { _hoverCard = num; _hoverSeason = season; Art.Frame(r, Gold, Mathf.Max(1, 2 * U)); }
         }
 
+        private static int _hoverSeason = -1;
         private static GUIStyle _wrap;
         private static void DrawCardZoom(string num, float W, float H)
         {
@@ -593,6 +604,12 @@ namespace FuruyoniReplayCapture
             float tx = x + cw + pad * 2, ty = y + pad;
             Text(R(tx, ty, tw, 30), "<b>" + Esc(Art.CardName(num)) + "</b>", 22);
             ty += 34;
+            string changedIn = CardVersions.ChangedIn(num, _hoverSeason);
+            if (changedIn != null)
+            {
+                Text(R(tx, ty, tw, 22), $"<color=#ff8a6a>{changedIn} 已改动，这里是改动前的版本</color>", 15);
+                ty += 26;
+            }
             if (info.Kind.Length > 0) { Text(R(tx, ty, tw, 22), $"<color=#e0b860>{info.Kind}</color>", 15); ty += 26; }
             if (info.Stats.Length > 0)
             {

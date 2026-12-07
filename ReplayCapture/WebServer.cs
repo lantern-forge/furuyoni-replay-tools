@@ -47,7 +47,7 @@ namespace FuruyoniReplayCapture
         public static bool Running => _running;
         public static bool NeedsCards => Waiting.Count > 0;
 
-        private static string CacheDir => Path.Combine(Paths.CachePath, "FuruyoniReplayCapture", "web");
+        private static string CacheDir => CardRenderer.Root;      // 头像；卡面在按语言分的子目录里
 
         // ------------------------------------------------------------------ 启停
 
@@ -226,30 +226,29 @@ namespace FuruyoniReplayCapture
             {
                 string id = path.Substring(12, path.Length - 16);
                 if (!int.TryParse(id, out int cid) || cid < 0 || cid > 100000) { Send(s, 404, "text/plain", Array.Empty<byte>()); return; }
-                Image(s, $"avatar_{cid}.png", "image/png", () => AvatarPng(cid));
+                Image(s, Path.Combine(CacheDir, $"avatar_{cid}.png"), "image/png", () => AvatarPng(cid));
                 return;
             }
             if (path.StartsWith("/img/card/") && path.EndsWith(".jpg"))
             {
                 string num = path.Substring(10, path.Length - 14);
                 if (!CardRe.IsMatch(num)) { Send(s, 404, "text/plain", Array.Empty<byte>()); return; }
-                Image(s, $"card_{num}.jpg", "image/jpeg", () => CardJpg(num));
+                Image(s, CardRenderer.FilePath(num), "image/jpeg", () => CardJpg(num));
                 return;
             }
             Send(s, 404, "text/plain", Encoding.UTF8.GetBytes("not found"));
         }
 
-        private static void Image(NetworkStream s, string file, string type, Func<byte[]> make)
+        private static void Image(NetworkStream s, string p, string type, Func<byte[]> make)
         {
-            string p = Path.Combine(CacheDir, file);
             byte[] b = null;
             try { if (File.Exists(p)) b = File.ReadAllBytes(p); } catch { }
             if (b == null)
             {
                 b = OnMain(make);
-                if (b != null)
+                if (b != null && !File.Exists(p))       // 卡面已由 CardRenderer 写好，只有头像要在这里存
                 {
-                    try { Directory.CreateDirectory(CacheDir); File.WriteAllBytes(p, b); } catch { }
+                    try { Directory.CreateDirectory(Path.GetDirectoryName(p)); File.WriteAllBytes(p, b); } catch { }
                 }
             }
             if (b == null) Send(s, 503, "text/plain", Encoding.UTF8.GetBytes("not ready"));
@@ -357,37 +356,36 @@ namespace FuruyoniReplayCapture
                 {
                     if (cards.ContainsKey(c)) continue;
                     var info = Art.Info(c);
-                    cards[c] = new { name = Art.CardName(c), kind = info.Kind, stats = info.Stats, text = info.Text };
+                    cards[c] = new { name = Art.CardName(c), kind = info.Kind, stats = info.Stats, text = info.Text,
+                                     changed = CardVersions.ChangedIn(c, e.Season) };
                 }
                 return new { normal = n, special = sp };
             }
             obj["decks"] = new[] { D(1), D(2) };
             obj["cards"] = cards;
             obj["deckError"] = deck?.Error;
+            obj["lang"] = CardRenderer.Lang;     // 卡面图片地址带上语言，切换游戏语言后浏览器不会用旧缓存
             return JsonSerializer.SerializeToUtf8Bytes(obj, Json);
         }
 
         // ------------------------------------------------------------------ 图片（主线程）
-
-        private static readonly Color32 PageBg = new(21, 21, 27, 255);
 
         private static byte[] AvatarPng(int id)
         {
             var sp = Art.Avatar(id);
             if (sp == null) return null;                // 还没加载好，下一帧再试
             var r = sp.textureRect;
-            return Read(sp.texture, new Rect(r.x, r.y, r.width, r.height), false);
+            return Read(sp.texture, new Rect(r.x, r.y, r.width, r.height));
         }
 
         private static byte[] CardJpg(string num)
         {
-            var tex = CardRenderer.Get(num);            // 没渲染好会排队，返回 null
-            if (tex == null) return null;
-            return Read(tex, new Rect(0, 0, tex.width, tex.height), true);
+            // 有 jpg 就读；没有就由 CardRenderer 从卡面缓存（DXT1）现转一份（还没加载好时返回 null，下一帧再来）
+            return CardRenderer.Jpg(num);
         }
 
-        /// <summary>把（可能压缩、不可读的）纹理的一块读回 CPU，编码成 PNG / JPG。</summary>
-        private static byte[] Read(Texture src, Rect area, bool jpg)
+        /// <summary>把（可能压缩、不可读的）纹理的一块读回 CPU，编码成 PNG。</summary>
+        private static byte[] Read(Texture src, Rect area)
         {
             RenderTexture tmp = null;
             var rt = src as RenderTexture;
@@ -404,22 +402,6 @@ namespace FuruyoniReplayCapture
             {
                 t.ReadPixels(area, 0, 0);
                 t.Apply();
-                if (jpg)
-                {
-                    // JPG 没有透明：把卡牌圆角外的透明部分垫成网页的底色
-                    Color32[] px = t.GetPixels32();
-                    for (int i = 0; i < px.Length; i++)
-                    {
-                        var c = px[i];
-                        if (c.a == 255) continue;
-                        float a = c.a / 255f;
-                        px[i] = new Color32((byte)(c.r * a + PageBg.r * (1 - a)), (byte)(c.g * a + PageBg.g * (1 - a)),
-                                            (byte)(c.b * a + PageBg.b * (1 - a)), 255);
-                    }
-                    t.SetPixels32(px);
-                    t.Apply();
-                    return (byte[])ImageConversion.EncodeToJPG(t, 88);
-                }
                 return (byte[])ImageConversion.EncodeToPNG(t);
             }
             finally

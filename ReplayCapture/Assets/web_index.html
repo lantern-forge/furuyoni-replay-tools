@@ -66,6 +66,9 @@
   .card .ph { aspect-ratio:0.716; background:var(--panel2); border-radius:6px; overflow:hidden; }
   .card img { width:100%; height:100%; object-fit:contain; display:block; }
   .card .cn { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; margin-top:2px; }
+  .card .ph { position:relative; }
+  .card .chg { position:absolute; left:0; right:0; top:2px; background:rgba(140,31,20,.92); color:#fff; font-size:10px; font-weight:bold; line-height:16px; }
+  .zchg { color:#ff8a6a; margin:2px 0 6px; }
   #zoom { position:fixed; inset:0; z-index:20; background:rgba(10,10,14,.97); display:none; overflow:auto; padding:14px; }
   #zoom.open { display:block; }
   #zoom .zi { max-width:420px; margin:0 auto; padding-bottom:30px; }
@@ -106,7 +109,7 @@ function retryImg(img) {   // 卡面要在游戏里现渲染，第一次可能�
   const n = +(img.dataset.n || 0);
   if (n >= 8) return;
   img.dataset.n = n + 1;
-  setTimeout(() => { img.src = img.dataset.src + '?r=' + (n + 1); }, 1200 + n * 800);
+  setTimeout(() => { img.src = img.dataset.src + (img.dataset.src.includes('?') ? '&' : '?') + 'r=' + (n + 1); }, 1200 + n * 800);
 }
 const imgTag = (src, cls) => `<img loading="lazy" ${cls ? 'class="' + cls + '"' : ''} src="${src}" data-src="${src}" onerror="retryImg(this)" alt="">`;
 const avatar = (id, ban) => `<div class="av${ban ? ' ban' : ''}">${imgTag('/img/avatar/' + id + '.png')}</div>`;
@@ -216,7 +219,7 @@ async function renderDetail(id) {
     const show = p.picked.length ? p.picked : p.played;
     const big = show.slice(0, 3).map(id => { const ban = p.picked.length && p.played.length && !p.played.includes(id);
       return `<div class="cell ${ban ? 'ban' : ''}">${avatar(id, ban)}${esc(megName(id))}</div>`; }).join('');
-    const cards = list => list.map(n => `<div class="card" onclick="zoom('${n}')"><div class="ph">${imgTag('/img/card/' + n + '.jpg')}</div><div class="cn">${esc((d.cards[n] || {}).name || n)}</div></div>`).join('');
+    const cards = list => list.map(n => `<div class="card" onclick="zoom('${n}')"><div class="ph">${imgTag('/img/card/' + n + '.jpg?l=' + ((CUR && CUR.lang) || ''))}${(d.cards[n] || {}).changed ? `<div class="chg">${esc(d.cards[n].changed)}已改动</div>` : ''}</div><div class="cn">${esc((d.cards[n] || {}).name || n)}</div></div>`).join('');
     return `<section class="player">
       <div class="phead"><div class="big">${big}</div>
         <div class="pinfo"><div style="display:flex;gap:6px;align-items:center"><span class="pname">${esc(p.name)}</span>${rankTxt(p.rank)}${d.winner === i + 1 ? '<span class="win">胜</span>' : ''}</div>
@@ -228,8 +231,8 @@ async function renderDetail(id) {
 }
 function zoom(n) {
   const c = (CUR && CUR.cards[n]) || {};
-  $('#zi').innerHTML = `<button class="close" onclick="closeZoom()">✕</button>${imgTag('/img/card/' + n + '.jpg')}
-    <h2>${esc(c.name || n)}</h2>${c.kind ? `<div class="kind">${esc(c.kind)}</div>` : ''}${c.stats ? `<div class="stats">${esc(c.stats)}</div>` : ''}
+  $('#zi').innerHTML = `<button class="close" onclick="closeZoom()">✕</button>${imgTag('/img/card/' + n + '.jpg?l=' + ((CUR && CUR.lang) || ''))}
+    <h2>${esc(c.name || n)}</h2>${c.changed ? `<div class="zchg">${esc(c.changed)} 已改动，这里是改动前的版本</div>` : ''}${c.kind ? `<div class="kind">${esc(c.kind)}</div>` : ''}${c.stats ? `<div class="stats">${esc(c.stats)}</div>` : ''}
     <div class="txt">${c.text ? rich(c.text) : '<span style="color:var(--dim)">（无效果文字）</span>'}</div>`;
   $('#zoom').classList.add('open');
   history.pushState({ zoom: 1 }, '');
