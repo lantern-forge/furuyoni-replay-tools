@@ -15,9 +15,10 @@ namespace FuruyoniReplayCapture
     {
         public const string Guid = "local.furuyoni.replaycapture";
         public const string Name = "Furuyoni Replay Capture";
-        public const string Version = "0.6.1";
+        public const string Version = "0.6.2";
 
         internal static ManualLogSource L;
+        internal static BepInEx.Configuration.ConfigFile Cfg;
         internal static ConfigEntry<bool> AutoSaveWhenSpectating;
         internal static ConfigEntry<bool> AutoReturnAfterSave;
         internal static ConfigEntry<float> SaveDelaySeconds;
@@ -33,6 +34,10 @@ namespace FuruyoniReplayCapture
         internal static ConfigEntry<bool> BgEnabled;
         internal static ConfigEntry<int> BgMaxWatchers;
         internal static ConfigEntry<float> SeekTimeScale;
+        internal static ConfigEntry<bool> InPlaceReload;
+        internal static ConfigEntry<float> SeekTweenScale;
+        internal static ConfigEntry<bool> SeekSkip;
+        internal static ConfigEntry<bool> SeekInstant;
         internal static ConfigEntry<bool> ReplayBar;
         internal static ConfigEntry<bool> ReplayBarTop;
         internal static ConfigEntry<string> ReplayBarPos;
@@ -46,6 +51,7 @@ namespace FuruyoniReplayCapture
         public override void Load()
         {
             L = Log;
+            Cfg = Config;
 
             AutoSaveWhenSpectating = Config.Bind("Spectate", "AutoSave", true,
                 "观战结束时自动保存录像。");
@@ -95,8 +101,16 @@ namespace FuruyoniReplayCapture
                 "从录像库播放时公开双方手牌（无论用哪一方视角）。false = 隐藏对手手牌。回放控制条上也可以随时切换。");
             ReplayDebug = Config.Bind("Replay", "DebugLog", false,
                 "在日志里记录回放控制的内部状态（排查问题用）。");
-            SeekTimeScale = Config.Bind("Replay", "SeekTimeScale", 30f,
-                "跳转时的快进倍速（越大越快，太大可能有动画没播完的残影）。");
+            SeekTimeScale = Config.Bind("Replay", "SeekTimeScale", 100f,
+                "跳转时的快进倍速（Unity 上限 100）。");
+            InPlaceReload = Config.Bind("Replay", "InPlaceReload", true,
+                "后退/换视角/公开手牌时直接重载对战画面，不经过主菜单（false = 旧做法：先回主菜单再进入）。");
+            SeekTweenScale = Config.Bind("Replay", "SeekTweenScale", 20f,
+                "跳转时 DOTween 动画（卡牌/樱花结晶移动等）在 SeekTimeScale 之上再加速的倍数。");
+            SeekSkip = Config.Bind("Replay", "SeekSkip", true,
+                "跳转时跳过中间的局面同步记录和阶段横幅（只影响快进速度，不影响停下后的局面）。");
+            SeekInstant = Config.Bind("Replay", "SeekInstant", true,
+                "跳转时让游戏等待的动画和延时立即完成（需要 SeekSkip 也开着）。");
 
             ClassInjector.RegisterTypeInIl2Cpp<Scheduler>();
             AddComponent<Scheduler>();

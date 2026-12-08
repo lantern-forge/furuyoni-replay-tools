@@ -23,7 +23,7 @@ namespace FuruyoniReplayCapture
         {
             // 鼠标在面板上时屏蔽游戏界面的点击，避免点穿
             var mp = new Vector2(Input.mousePosition.x, Screen.height - Input.mousePosition.y);
-            bool over = Visible || (ReplayControl.BarVisible && ReplayControl.BarRect.Contains(mp))
+            bool over = Visible || (ReplayControl.BarVisible && (ReplayControl.BarRect.Contains(mp) || ReplayControl.PopupRect.Contains(mp)))
                         || (HomeButton.Visible && HomeButton.Rect.Contains(mp));
             // 注意：EventSystem 被禁用后 EventSystem.current 会变成 null，所以要记住被禁用的那个对象，之后恢复它
             if (over == _blockingUi) return;
