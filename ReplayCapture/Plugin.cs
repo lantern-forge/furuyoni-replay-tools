@@ -15,7 +15,7 @@ namespace FuruyoniReplayCapture
     {
         public const string Guid = "local.furuyoni.replaycapture";
         public const string Name = "Furuyoni Replay Capture";
-        public const string Version = "0.6.3";
+        public const string Version = "0.6.4";
 
         internal static ManualLogSource L;
         internal static BepInEx.Configuration.ConfigFile Cfg;
@@ -42,8 +42,10 @@ namespace FuruyoniReplayCapture
         internal static ConfigEntry<bool> ReplayBarTop;
         internal static ConfigEntry<string> ReplayBarPos;
         internal static ConfigEntry<float> LibListWidth;
+#if WEB
         internal static ConfigEntry<bool> WebEnabled;
         internal static ConfigEntry<int> WebPort;
+#endif
         internal static ConfigEntry<bool> LibListCollapsed;
         internal static ConfigEntry<bool> ReplayDebug;
         internal static ConfigEntry<bool> ShowBothHands;
@@ -91,9 +93,11 @@ namespace FuruyoniReplayCapture
                 "控制条默认放在屏幕顶部（false = 底部）。拖动过控制条后以 BarPosition 为准。");
             ReplayBarPos = Config.Bind("Replay", "BarPosition", "",
                 "控制条被拖动后的位置（逻辑坐标 x,y，按 1600×900 计）。留空 = 默认位置。");
+#if WEB
             WebEnabled = Config.Bind("Web", "Enabled", true,
                 "局域网网页版录像库：手机连同一个 WiFi，用浏览器打开“录像采集”页上显示的地址，查看双方阵容和卡组（只读）。");
             WebPort = Config.Bind("Web", "Port", 8765, "网页版录像库的端口。");
+#endif
             LibListWidth = Config.Bind("Library", "ListWidth", 500f,
                 "录像库左侧列表宽度（逻辑像素，按 1600×900 计）。可在录像库里拖动列表右边的分隔条调整。");
             LibListCollapsed = Config.Bind("Library", "ListCollapsed", false, "录像库左侧列表是否收起。");
@@ -119,7 +123,9 @@ namespace FuruyoniReplayCapture
             harmony.PatchAll(typeof(Patches));
             harmony.PatchAll(typeof(Net));
             harmony.PatchAll(typeof(ReplayControl));
+#if WEB
             if (WebEnabled.Value) WebServer.Start();
+#endif
             L.LogInfo($"{Name} {Version} loaded. Press {PanelHotkey.Value} for the control panel.");
         }
     }
@@ -156,8 +162,12 @@ namespace FuruyoniReplayCapture
 
             MultiWatch.Frame();
             ReplayControl.Frame();
+#if WEB
             WebServer.Pump();
             if (Panel.Visible || WebServer.NeedsCards) CardRenderer.Frame();
+#else
+            if (Panel.Visible) CardRenderer.Frame();
+#endif
 
             if (now >= _nextTick)
             {

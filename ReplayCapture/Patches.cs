@@ -34,6 +34,7 @@ namespace FuruyoniReplayCapture
         {
             _inAudienceRecords = true;
             _endedInThisMessage = false;
+            ReplayControl.LiveSpectate = true;
             LastRecordTime = Time.realtimeSinceStartup;
         }
 
@@ -81,7 +82,7 @@ namespace FuruyoniReplayCapture
             if (Patrol.InGame)
             {
                 Plugin.L.LogInfo($"Game closed manually (records={SafeRecordCount()}).");
-                Patrol.OnSpectateFinished(false);
+                Patrol.OnSpectateFinished(false, userLeft: true);
             }
         }
 

@@ -4,3 +4,4 @@ dist/
 .vs/
 *.user
 __pycache__/
+ReplayCapture/web.local

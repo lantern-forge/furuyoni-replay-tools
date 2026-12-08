@@ -88,7 +88,7 @@ namespace FuruyoniReplayCapture
         }
 
         public static bool CanWatch(RoomInfo r) =>
-            r != null && r.Status == 3 && r.SpectatingLimit != 0 && r.Host != 0 && r.LobbyId != Patrol.CurrentLobby && !IsMine(r);
+            r != null && r.Status == 3 && r.SpectatingLimit != 0 && r.Host != 0 && r.LobbyId != Patrol.CurrentLobby && r.LobbyId != Patrol.OnceLobby && !IsMine(r);
 
         /// <summary>手动开始观战某个房间（不受上限和冷却限制）。</summary>
         public static void StartManual(RoomInfo r)
@@ -99,10 +99,11 @@ namespace FuruyoniReplayCapture
         }
 
         /// <summary>手动停止观战某个房间，已收到的数据直接丢弃。</summary>
-        public static void StopDiscard(ulong lobby)
+        public static void StopDiscard(ulong lobby, bool handOver = false)
         {
             if (!Watches.TryGetValue(lobby, out var w)) return;
-            Plugin.L.LogInfo($"[bg {lobby}] stopped by user, discarding {w.Records.Count} records");
+            Plugin.L.LogInfo(handOver ? $"[bg {lobby}] handed over to on-screen spectating ({w.Records.Count} records dropped; the screen watch gets the full log)"
+                                      : $"[bg {lobby}] stopped by user, discarding {w.Records.Count} records");
             Finish(w, false);
         }
 

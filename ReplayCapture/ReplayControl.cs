@@ -49,7 +49,7 @@ namespace FuruyoniReplayCapture
         public static readonly List<int> TurnNos = new();
         public static readonly List<Mark> Damage = new();     // 命伤（不含再构成）
         private static readonly List<Mark> AuraDamage = new(); // 裝受到的伤害（只在步骤列表里显示）
-        private static readonly List<Mark> ShuffleDamage = new(); // 重組牌庫的命伤（只在步骤列表里显示）
+        private static readonly List<Mark> ShuffleDamage = new(); // 重組牌庫的命伤（步骤里单独标成“重組牌庫”）
         public static int Count;
         private static int[] _recIndex = Array.Empty<int>();  // 位置 → 记录的 Index
         private static IntPtr _recordsPtr;
@@ -92,6 +92,7 @@ namespace FuruyoniReplayCapture
         {
             File = filename; ShowHand = showHand; ViewAs = _nextViewAs; _nextViewAs = 0;
             _inLoad = true;
+            LiveSpectate = false;
             _replayStarted = false; _idleFrames = 0;
             _recordsPtr = IntPtr.Zero;
             Plugin.L.LogInfo($"LoadReplay {filename} showHand={showHand} viewAs={ViewAs}");
@@ -344,14 +345,18 @@ namespace FuruyoniReplayCapture
             catch (Exception e) { Plugin.L.LogWarning($"ReplayControl: {e.Message}"); }
         }
 
+        /// <summary>正在实时观战（观战画面也有回放按钮，但不能用控制条）。收到观战记录时置位，载入录像文件时清除。</summary>
+        public static bool LiveSpectate;
+
         private static void Detect(float now)
         {
             bool was = Active;
+            if (LiveSpectate && !Patrol.InBattle()) LiveSpectate = false;   // 观战结束、对战场景已卸载
             try
             {
                 _buttons = Object.FindObjectOfType<UIReplayButtons>();
                 _rm = ReplayManager.Instance;
-                Active = _buttons != null && _rm != null && _rm.Records != null && _rm.Records.Count > 0;
+                Active = !LiveSpectate && _buttons != null && _rm != null && _rm.Records != null && _rm.Records.Count > 0;
             }
             catch { Active = false; }
             if (Active && !was) { _activeSince = now; Plugin.L.LogInfo($"Replay screen detected{SeekClock()}"); }
@@ -1207,9 +1212,15 @@ namespace FuruyoniReplayCapture
         private static float _dragX;
         private static readonly float[] Speeds = { 1f, 2f, 4f, 8f };
 
-        private static bool _moving;
+        // 把手 / 悬浮球：按下后移动超过几像素或按住超过 HoldSeconds 就算拖动；松开时没拖动才算点击（展开/收起）
+        private static readonly PressDrag _grip = new();
         private static Vector2 _moveOffset;
-        private static Vector2? _barPos;           // 逻辑坐标（左上角）
+        private static Texture2D _circle, _ring;
+        // 位置用“锚点”记：把手的水平中心 + 控制条顶边（逻辑坐标）。悬浮球的中心就在锚点正下方 H/2 处，
+        // 所以收起/展开时把手和球在同一个地方。球在屏幕右侧、往右展开放不下时，控制条往左展开，把手在右端。
+        private static Vector2? _anchor;
+        private static bool _gripRight, _sideDirty = true;
+        private const float GripW = 24f, GripC = 12f, BallD = 48f;
 
         public static void Draw()
         {
@@ -1226,50 +1237,60 @@ namespace FuruyoniReplayCapture
             const float H = 102f, bh = 30f;
             float W = Mathf.Min(1180f, LW - 20f);
 
+            if (_anchor == null)
+            {
+                var parts = (Plugin.ReplayBarPos.Value ?? "").Split(',');
+                if (parts.Length == 2 && float.TryParse(parts[0], out var px) && float.TryParse(parts[1], out var py)) _anchor = new Vector2(px, py);
+                else _anchor = new Vector2((LW - W) / 2f + GripC, Plugin.ReplayBarTop.Value ? 4f : LH - H - 4f);
+            }
+            var a = _anchor.Value;
+            var e = Event.current;
+
             if (_collapsed)
             {
-                // 收起：屏幕左侧中部的竖条
-                var tab = Ui.R(0, LH * 0.4f, 44, 140);
-                BarRect = tab;
-                Panel.Backdrop(tab);
-                if (GUI.Button(tab, GUIContent.none, GUIStyle.none)) _collapsed = false;
-                Ui.Text(tab, "回\n放\n控\n制\n▶", 18,TextAnchor.MiddleCenter, true);
+                // 收起：悬浮球，按住拖动、点一下展开
+                a.x = Mathf.Clamp(a.x, BallD / 2, Mathf.Max(BallD / 2, LW - BallD / 2));
+                a.y = Mathf.Clamp(a.y, BallD / 2 - H / 2, Mathf.Max(BallD / 2 - H / 2, LH - BallD / 2 - H / 2));
+                _anchor = a;
+                var ball = Ui.R(a.x - BallD / 2, a.y + H / 2 - BallD / 2, BallD, BallD);
+                BarRect = ball;
+                bool hot = _grip.Down || ball.Contains(e.mousePosition);
+                var old = GUI.color;
+                GUI.color = new Color(0.08f, 0.08f, 0.1f, hot ? 0.95f : 0.82f);
+                GUI.DrawTexture(ball, Circle());
+                GUI.color = new Color(1f, 0.9f, 0.5f, hot ? 1f : 0.85f);
+                var ring = new Rect(ball.x + 3 * Ui.U, ball.y + 3 * Ui.U, ball.width - 6 * Ui.U, ball.height - 6 * Ui.U);
+                GUI.DrawTexture(ring, Ring());
+                GUI.color = old;
+                Ui.Text(ball, "回放", 14, TextAnchor.MiddleCenter, true);
+                Grip(ball);
                 return;
             }
 
-            if (_barPos == null)
-            {
-                var parts = (Plugin.ReplayBarPos.Value ?? "").Split(',');
-                if (parts.Length == 2 && float.TryParse(parts[0], out var px) && float.TryParse(parts[1], out var py)) _barPos = new Vector2(px, py);
-                else _barPos = new Vector2((LW - W) / 2f, Plugin.ReplayBarTop.Value ? 4f : LH - H - 4f);
-            }
-            var p = _barPos.Value;
-            p.x = Mathf.Clamp(p.x, 0, Mathf.Max(0, LW - W));
-            p.y = Mathf.Clamp(p.y, 0, Mathf.Max(0, LH - H));
-            _barPos = p;
-            float x = p.x, y0 = p.y;
+            // 刚展开（或第一次显示）时决定把手在哪一端：往右放得下就在左端，否则在右端
+            if (_sideDirty) { _gripRight = a.x - GripC + W > LW; _sideDirty = false; }
+            a.x = _gripRight ? Mathf.Clamp(a.x, W - GripC, Mathf.Max(W - GripC, LW - GripC))
+                             : Mathf.Clamp(a.x, GripC, Mathf.Max(GripC, LW - W + GripC));
+            a.y = Mathf.Clamp(a.y, 0, Mathf.Max(0, LH - H));
+            _anchor = a;
+            float x = _gripRight ? a.x + GripC - W : a.x - GripC, y0 = a.y;
+            float padL = _gripRight ? 8f : GripW + 6f, padR = _gripRight ? GripW + 6f : 8f;
             BarRect = Ui.R(x, y0, W, H);
             Panel.Backdrop(BarRect);
 
-            // 左边的拖动把手
-            var grip = Ui.R(x, y0, 22, H);
-            var e = Event.current;
+            // 把手：按住拖动，点一下收起成悬浮球
+            float gx0 = _gripRight ? x + W - GripW : x;
+            var grip = Ui.R(gx0, y0, GripW, H);
             bool gripHover = grip.Contains(e.mousePosition);
-            Art.Fill(grip, new Color(1, 1, 1, _moving ? 0.3f : gripHover ? 0.2f : 0.12f));
+            Art.Fill(grip, new Color(1, 1, 1, _grip.Dragging ? 0.3f : gripHover ? 0.2f : 0.12f));
             // 2×4 的小圆点，一看就知道能拖
             for (int gx = 0; gx < 2; gx++)
                 for (int gy = 0; gy < 4; gy++)
-                    Art.Fill(Ui.R(x + 7 + gx * 6, y0 + H / 2 - 13 + gy * 7, 3, 3), new Color(1, 1, 1, 0.75f));
-            if (e.type == EventType.MouseDown && e.button == 0 && grip.Contains(e.mousePosition))
-            { _moving = true; _moveOffset = e.mousePosition / Ui.U - p; e.Use(); }
-            if (_moving && e.type == EventType.MouseDrag) { _barPos = e.mousePosition / Ui.U - _moveOffset; e.Use(); }
-            if (_moving && e.type == EventType.MouseUp)
-            {
-                _moving = false; e.Use();
-                Plugin.ReplayBarPos.Value = $"{_barPos.Value.x:F0},{_barPos.Value.y:F0}";
-            }
+                    Art.Fill(Ui.R(gx0 + 8 + gx * 6, y0 + H / 2 - 13 + gy * 7, 3, 3), new Color(1, 1, 1, 0.75f));
+            Ui.Text(Ui.R(gx0, y0 + H - 22, GripW, 18), _gripRight ? "▶" : "◀", 11, TextAnchor.MiddleCenter);
+            Grip(grip);
 
-            float y = y0 + 6, cx = x + 28;
+            float y = y0 + 6, cx = x + padL;
             bool busy = Busy;
             GUI.enabled = !busy;
             if (GUI.Button(Ui.R(cx, y, 84, bh), "上一回合")) PrevTurn(); cx += 87;
@@ -1297,17 +1318,49 @@ namespace FuruyoniReplayCapture
             string info = busy ? (Status.Length > 0 ? Status : "跳转中…")
                 : $"回合 {TurnAt(pos)}/{(TurnNos.Count > 0 ? TurnNos[^1] : 0)}　步 {StepAt(pos)}/{Steps.Count}";
             if (!busy && Status.Length > 0) info += "　" + Status;
-            Ui.Text(Ui.R(cx, y, x + W - cx - 44, bh), info, 14);
-            if (GUI.Button(Ui.R(x + W - 38, y, 32, bh), "◀")) { _collapsed = true; _moving = false; }
+            Ui.Text(Ui.R(cx, y, x + W - cx - padR, bh), info, 14);
 
             // 当前这一步是什么
             int cur = StepAt(pos) - 1;
             if (!busy && cur >= 0)
-                Ui.Text(Ui.R(x + 28, y + bh + 38, W - 36, 22), $"<color=#ffe680>步 {cur + 1}</color>　{StepText(cur)}", 14);
+                Ui.Text(Ui.R(x + padL, y + bh + 38, W - padL - padR, 22), $"<color=#ffe680>步 {cur + 1}</color>　{StepText(cur)}", 14);
 
-            var track = Ui.R(x + 28, y + bh + 6, W - 36, 28);
+            var track = Ui.R(x + padL, y + bh + 6, W - padL - padR, 28);
             DrawTrack(track, pos, busy);
             DrawTurnList(track, pos, busy);
+        }
+
+        private static void Grip(Rect hit)
+        {
+            var e = Event.current;
+            bool wasDown = _grip.Down;
+            var r = _grip.Handle(hit);
+            if (!wasDown && _grip.Down) _moveOffset = _grip.Start / Ui.U - _anchor.Value;
+            if (_grip.Dragging) _anchor = e.mousePosition / Ui.U - _moveOffset;
+            if (r == PressDrag.Result.DragEnd) Plugin.ReplayBarPos.Value = $"{_anchor.Value.x:F0},{_anchor.Value.y:F0}";
+            else if (r == PressDrag.Result.Click) { _collapsed = !_collapsed; if (!_collapsed) _sideDirty = true; }
+        }
+
+        /// <summary>悬浮球用的圆形 / 圆环贴图（抗锯齿边缘）。</summary>
+        private static Texture2D Circle() => _circle != null ? _circle : (_circle = MakeDisc(0f));
+        private static Texture2D Ring() => _ring != null ? _ring : (_ring = MakeDisc(0.86f));
+
+        private static Texture2D MakeDisc(float inner)
+        {
+            const int N = 96;
+            var tex = new Texture2D(N, N, TextureFormat.RGBA32, false) { filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Clamp };
+            tex.hideFlags = HideFlags.HideAndDontSave;
+            float c = (N - 1) / 2f, R = N / 2f - 1f, Ri = R * inner;
+            for (int yy = 0; yy < N; yy++)
+                for (int xx = 0; xx < N; xx++)
+                {
+                    float d = Mathf.Sqrt((xx - c) * (xx - c) + (yy - c) * (yy - c));
+                    float a = Mathf.Clamp01(R - d + 0.5f);
+                    if (inner > 0) a *= Mathf.Clamp01(d - Ri + 0.5f);
+                    tex.SetPixel(xx, yy, new Color(1, 1, 1, a));
+                }
+            tex.Apply();
+            return tex;
         }
 
         // ------------------------------------------------------------------ 进度条悬浮：该回合的步骤列表
@@ -1418,8 +1471,8 @@ namespace FuruyoniReplayCapture
                 }
             }
 
-            // 命伤：对手在上半，自己在下半；高度 ∝ 伤害量
-            foreach (var m in Damage)
+            // 命伤（含重組牌庫扣的命）：对手在上半，自己在下半；高度 ∝ 伤害量
+            foreach (var m in Damage.Concat(ShuffleDamage))
             {
                 bool self = m.Player == CurrentLocal;
                 float h = Mathf.Min(r.height / 2f, (4f + 3f * m.Count) * Ui.U);

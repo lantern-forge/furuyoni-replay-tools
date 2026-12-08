@@ -48,6 +48,119 @@ namespace FuruyoniReplayCapture
 
         private static float Now => Time.realtimeSinceStartup;
 
+        // ------------------------------------------------------------------ 单场：录像采集页右键一场比赛 → 进房间观战
+        // 复用巡房的流程（打开房间列表 → 观战 → 选视角），只针对这一场；结束时 Patches 照常自动保存并返回主菜单。
+        private static ulong _onceLobby;
+        private static RoomInfo _onceRoom;
+        private static bool _onceHadBg;          // 进房前这场在后台观战（已停掉；进房失败时重新开始后台观战）
+        private static int _onceMiss;
+        public static bool Once => _onceLobby != 0;
+        public static ulong OnceLobby => _onceLobby;
+        public static string Notice = "";
+        public static float NoticeAt = -999f;
+
+        private static void Note(string msg) { Notice = msg; NoticeAt = Now; Plugin.L.LogInfo($"[watch] {msg}"); }
+
+        /// <summary>进入房间观战这一场。返回 null 表示已开始，否则是不能开始的原因。</summary>
+        private static bool _leaving;            // 正在离开当前画面（看录像 / 观战另一场），回到主菜单后再进房
+        private static float _leavingSince;
+        private static RoomInfo _resumeBg;       // 回到主菜单后要恢复后台观战的房间
+        private static float _resumeAt;
+
+        /// <summary>
+        /// 对战场景（"Game"：自己打的对局、看录像、观战都是它）是否已载入。
+        /// 注意不能用 MenuScene 是否启用来判断：从房间列表进入观战时菜单场景一直是启用的。
+        /// </summary>
+        public static bool InBattle()
+        {
+            try { return UnityEngine.SceneManagement.SceneManager.GetSceneByName("Game").isLoaded; } catch { return true; }
+        }
+
+        private static bool InMenu() => !InBattle();
+
+        /// <summary>当前画面上正在观战的房间（没有 = 0）。</summary>
+        private static ulong ScreenLobby()
+        {
+            if (_currentLobby != 0) return _currentLobby;
+            try { return FuruyoniClient.Lobby?.CurrentRoom?.LobbyId ?? 0; } catch { return 0; }
+        }
+
+        /// <summary>
+        /// 进入房间观战这一场。可以在主菜单、看录像、观战另一场时调用：不在主菜单就先像“设定 → 返回”那样退出当前画面，回到主菜单再进房。
+        /// 返回 null 表示已开始，否则是不能开始的原因。
+        /// </summary>
+        public static string WatchNow(RoomInfo r)
+        {
+            if (r == null) return "房间信息无效";
+            if (ReplayControl.Busy) return "录像正在载入，请稍等";
+            if (Once && _onceLobby == r.LobbyId) return "正在进入这场比赛的房间";
+            bool inMenu = InMenu();
+            bool spectating = false;
+            if (!inMenu)
+            {
+                // 只认游戏自己的“观众”状态（和我们的观战状态），绝不能把自己正在打的对局当成观战退出
+                try { spectating = InGame || Patches.EndHandling || (FuruyoniClient.Lobby != null && FuruyoniClient.Lobby.IsAudience); } catch { }
+                if (!spectating && !ReplayControl.Active) return "正在对局中（或画面还没准备好），请先回到主菜单";
+                if (spectating && ScreenLobby() == r.LobbyId) return "已经在观战这场比赛";
+            }
+
+            // 正在看的那一场如果是从后台观战转过来的，离开后交回后台继续采集（与中途退出同样处理）
+            if (Once && _onceHadBg && _onceRoom != null && _onceLobby != r.LobbyId) { _resumeBg = _onceRoom; _resumeAt = Now + 1f; }
+
+            _onceHadBg = MultiWatch.IsBusyLobby(r.LobbyId);
+            // 后台观战和屏幕观战用的是同一个房主连接，不能同时进行：先停掉后台的（屏幕观战进房后会收到完整记录）
+            if (_onceHadBg) MultiWatch.StopDiscard(r.LobbyId, handOver: true);
+            _onceLobby = r.LobbyId;
+            _onceRoom = r;
+            _onceMiss = 0;
+            Skip.Remove(r.LobbyId);
+            _lastWatchClick = -999f;
+            _currentLobby = 0;
+            Enabled = true;
+            ResetTransient();
+            _busyUntil = Now + (_onceHadBg ? 2f : 0f);   // 等后台连接退出大厅
+            Status = "进入房间";
+            if (!inMenu)
+            {
+                _leaving = true; _leavingSince = Now;
+                // 上一场已经结束、正在自动保存的话，等它保存完自己返回；否则直接返回主菜单（不保存）
+                if (!Patches.EndHandling) Patches.ReturnFromGame();
+            }
+            Note($"正在进入房间观战：{r.Name1} vs {r.Name2}" + (_onceHadBg ? "（已转为屏幕观战，结束时保存一份录像）" : ""));
+            return null;
+        }
+
+        private static void ResumeBackground()
+        {
+            if (_resumeBg == null || Now < _resumeAt || Patches.EndHandling) return;
+            if (!InMenu())
+            {
+                if (Now - _resumeAt > 60f) { Plugin.L.LogWarning($"[watch] gave up resuming background watch of {_resumeBg.LobbyId}"); _resumeBg = null; }
+                return;
+            }
+            var r = _resumeBg;
+            _resumeBg = null;
+            if (MultiWatch.IsBusyLobby(r.LobbyId)) return;
+            // 用扫描到的最新房间信息（比赛可能已经结束了）
+            if (LobbyScanner.Rooms.TryGetValue(r.LobbyId, out var fresh) && fresh != null) r = fresh;
+            if (!MultiWatch.CanWatch(r)) { Note("这场比赛已经不能观战了，没有恢复后台观战"); return; }
+            MultiWatch.StartManual(r);
+            Note($"已恢复后台观战：{r.Name1} vs {r.Name2}");
+        }
+
+        private static void AbortOnce(string why)
+        {
+            var room = _onceRoom;
+            bool restore = _onceHadBg;
+            _onceLobby = 0; _onceRoom = null; _onceHadBg = false;
+            _currentLobby = 0; _leaving = false;
+            Enabled = false;
+            ResetTransient();
+            Status = "";
+            if (restore && room != null) { _resumeBg = room; _resumeAt = Now; why += "，回到主菜单后恢复后台观战"; }
+            Note("进入房间失败：" + why);
+        }
+
         public static void Toggle()
         {
             Enabled = !Enabled;
@@ -78,18 +191,49 @@ namespace FuruyoniReplayCapture
         private static bool _loggedDataFlow;
 
         /// <summary>Patches 在观战结束（保存完成）时调用。</summary>
-        public static void OnSpectateFinished(bool saved)
+        /// <param name="userLeft">用户自己点“返回”中途退出（比赛还没结束）。</param>
+        public static void OnSpectateFinished(bool saved, bool userLeft = false)
         {
             if (saved) SavedCount++;
+            // 已经在去下一场的路上：这是上一场的收尾（保存完返回），不影响下一场
+            if (_leaving) return;
             if (_currentLobby != 0) Skip[_currentLobby] = Now + DoneCooldown;
             _currentLobby = 0;
             ResetTransient();
+            if (Once)
+            {
+                var room = _onceRoom;
+                bool hadBg = _onceHadBg;
+                _onceLobby = 0; _onceRoom = null; _onceHadBg = false;
+                Enabled = false; Status = "";
+                if (userLeft && hadBg && room != null)
+                {
+                    // 进房前在后台观战的：中途退出后回到后台继续采集（会重新收到完整记录，结束时保存一份）
+                    _resumeBg = room; _resumeAt = Now + 2f;
+                    Note("已退出观战，回到主菜单后恢复后台观战");
+                }
+                else Note(saved ? "观战结束，录像已保存" : "已退出观战");
+            }
             _busyUntil = Now + 8f; // 等场景切回主菜单
         }
 
         public static void Tick()
         {
+            ResumeBackground();
             if (!Enabled || Now < _busyUntil || Patches.EndHandling) return;
+            if (_leaving)
+            {
+                // 等退回主菜单
+                if (!InMenu())
+                {
+                    Status = "返回主菜单";
+                    if (Now - _leavingSince > 40f) AbortOnce("退出当前画面超时");
+                    return;
+                }
+                _leaving = false;
+                _busyUntil = Now + 1f;
+                return;
+            }
             try { Step(); }
             catch (Exception e) { Plugin.L.LogError($"Patrol step failed: {e}"); _busyUntil = Now + 5f; }
         }
@@ -119,6 +263,7 @@ namespace FuruyoniReplayCapture
                             ResetTransient();
                             wr.OnBack();
                             _busyUntil = now + 4f;
+                            if (Once) AbortOnce("一直收不到对局数据");
                         }
                         else Patches.ForceEndSpectate(false);
                     }
@@ -217,6 +362,13 @@ namespace FuruyoniReplayCapture
             }
 
             var pick = PickRoom(roomList);
+            if (pick == null && Once)
+            {
+                // 刷新两次都没在列表里找到：多半已经结束或不允许观战了
+                if (++_onceMiss >= 2) AbortOnce("房间列表里找不到这场比赛（可能已经结束）");
+                else _lastRefresh = -999f;
+                return;
+            }
             if (pick == null) { _noCandidates = true; Status = "no spectatable rooms"; return; }
             if (now - _lastWatchClick < MinWatchInterval) { Status = "throttling"; return; }
 
@@ -264,6 +416,15 @@ namespace FuruyoniReplayCapture
             if (rooms == null) return null;
             float now = Now;
             SimpleLobbyInfo best = null;
+            if (Once)
+            {
+                for (int i = 0; i < rooms.Count; i++)
+                {
+                    var r = rooms[i];
+                    if (r != null && r.LobbyId == _onceLobby && r.SpectatingLimit != 0 && r.Status >= 2) return r;
+                }
+                return null;
+            }
             for (int i = 0; i < rooms.Count; i++)
             {
                 var r = rooms[i];
@@ -283,6 +444,7 @@ namespace FuruyoniReplayCapture
         {
             if (_currentLobby != 0) Skip[_currentLobby] = Now + FailedCooldown;
             _currentLobby = 0;
+            if (Once) AbortOnce("加入房间超时");
         }
     }
 }

@@ -26,7 +26,7 @@ function New-Zip($zipPath, $srcDir, $prefix) {
 }
 
 Write-Host "编译插件 v$ver"
-dotnet build (Join-Path $root "ReplayCapture") -c Release --nologo -v q -p:SkipDeploy=true
+dotnet build (Join-Path $root "ReplayCapture") -c Release --nologo -v q -p:SkipDeploy=true -p:WebViewer=false
 if ($LASTEXITCODE -ne 0) { throw "插件编译失败" }
 Write-Host "编译 InteropGen"
 dotnet build (Join-Path $tools "InteropGen") -c Release --nologo -v q

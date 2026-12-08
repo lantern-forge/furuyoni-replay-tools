@@ -64,4 +64,40 @@ namespace FuruyoniReplayCapture
             st.normal.textColor = old;
         }
     }
+
+    /// <summary>
+    /// 按住拖动 / 点击 共用一个区域：按下后移动超过几像素或按住超过 HoldSeconds 就算拖动；
+    /// 松开时没拖动（且还在区域里）才算点击，避免想拖的时候误触发点击。
+    /// </summary>
+    internal sealed class PressDrag
+    {
+        public enum Result { None, Click, DragEnd }
+        public const float HoldSeconds = 0.4f;
+        public bool Down, Dragging;
+        public Vector2 Start;        // 按下时的鼠标位置（像素）
+        private float _time;
+
+        public Result Handle(Rect hit)
+        {
+            var e = Event.current;
+            var mp = e.mousePosition;
+            if (e.type == EventType.MouseDown && e.button == 0 && hit.Contains(mp))
+            {
+                Down = true; Dragging = false; Start = mp; _time = Time.realtimeSinceStartup;
+                e.Use();
+                return Result.None;
+            }
+            if (!Down) return Result.None;
+            if (!Dragging && ((mp - Start).magnitude > 5 * Ui.U || Time.realtimeSinceStartup - _time > HoldSeconds)) Dragging = true;
+            if (e.type == EventType.MouseDrag) { e.Use(); return Result.None; }
+            if (e.type == EventType.MouseUp || (e.type == EventType.Repaint && !Input.GetMouseButton(0)))
+            {
+                bool dragged = Dragging, click = !Dragging && hit.Contains(mp);
+                Down = false; Dragging = false;
+                if (e.type == EventType.MouseUp) e.Use();
+                return dragged ? Result.DragEnd : click ? Result.Click : Result.None;
+            }
+            return Result.None;
+        }
+    }
 }

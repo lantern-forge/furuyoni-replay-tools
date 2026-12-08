@@ -54,6 +54,11 @@ namespace FuruyoniReplayCapture
             _wasVisible = Visible;
             if (!Visible)
             {
+                if (Patrol.Once && Patrol.Notice.Length > 0 && !Patrol.InGame)
+                {
+                    Setup();
+                    GUI.Label(new Rect(10, 30, 1200, 24), "[录像采集] " + Patrol.Notice);
+                }
                 if (Plugin.ShowOverlay.Value && MultiWatch.ActiveCount > 0)
                 {
                     Setup();
@@ -178,6 +183,7 @@ namespace FuruyoniReplayCapture
 
             y += 12;
 
+#if WEB
             // ---- 左栏：手机查看
             Section(x, ref y, colW, "手机查看录像库（局域网）");
             if (GUI.Button(Ui.R(x, y, 170, RowH), WebServer.Running ? "网页版：开" : "网页版：关"))
@@ -204,8 +210,9 @@ namespace FuruyoniReplayCapture
                 y += RowH + 8;
             }
 
+#endif
             y += 12;
-            GUI.Label(Ui.R(x, y, colW, 50), "<color=#a0a0a0>提示：右侧点一场比赛就单独观战它，再点一次停止并丢弃已收到的数据。观战不占用游戏画面，自己打对局时也可以开着；保存时会顺便记下双方段位。</color>", Ui.T(14, TextAnchor.UpperLeft, false, true));
+            GUI.Label(Ui.R(x, y, colW, 50), "<color=#a0a0a0>提示：右侧左键点一场比赛就在后台观战它（不占用游戏画面，自己打对局时也可以开着），再点一次停止并丢弃已收到的数据；右键点则进入房间在画面上观战。两种观战结束时都会自动保存录像，并记下双方段位。</color>", Ui.T(14, TextAnchor.UpperLeft, false, true));
 
             // ---- 右栏：可观战的比赛
             DrawRooms(rx, 56, rw, LH, e, ref tip);
@@ -225,6 +232,11 @@ namespace FuruyoniReplayCapture
                        .ThenByDescending(r => Math.Max(r.Rank1, r.Rank2)).ThenBy(r => r.LobbyId).ToList();
 
             Section(rx, ref ry, rw, $"可观战的比赛（显示 {rows.Count} / 共 {all.Count}）　观战中 {MultiWatch.ActiveCount}");
+            if (Time.realtimeSinceStartup - Patrol.NoticeAt < 8f && Patrol.Notice.Length > 0)
+            {
+                Ui.Text(Ui.R(rx, ry, rw, 24), "<color=#ffd24a>" + Patrol.Notice + "</color>", 14);
+                ry += 26;
+            }
             float viewH = LH - ry - 20;
             var listR = Ui.R(rx, ry, rw, viewH);
             Art.Fill(listR, new Color(0, 0, 0, 0.3f));
@@ -267,7 +279,16 @@ namespace FuruyoniReplayCapture
                     : $"<color=#9ec9ff>{v.State}…</color>";
                 Ui.Text(Ui.R(rw - 16 - 236, yy, 226, rowH), st, 14, TextAnchor.MiddleRight);
 
-                if (hover) tip = v == null ? "点击开始观战这场比赛" : "再点一次：停止观战，已收到的数据直接丢弃";
+                if (hover) tip = (v == null ? "左键：后台观战这场比赛（结束时自动保存）" : "左键：停止后台观战，已收到的数据直接丢弃")
+                                 + "\n右键：进入房间观战（画面上看这场比赛，结束时自动保存一份录像）";
+                // 右键：进房间观战（已经在后台观战的会转成屏幕观战，只保存一份）
+                if (inList && e.type == EventType.MouseDown && e.button == 1 && rr.Contains(e.mousePosition))
+                {
+                    e.Use();
+                    string err = Patrol.WatchNow(r);
+                    if (err == null) Visible = false;
+                    else { Patrol.Notice = err; Patrol.NoticeAt = Time.realtimeSinceStartup; }
+                }
                 if (GUI.Button(rr, GUIContent.none, GUIStyle.none) && inList)
                 {
                     if (v == null) MultiWatch.StartManual(r);

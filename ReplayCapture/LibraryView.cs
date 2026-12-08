@@ -20,7 +20,9 @@ namespace FuruyoniReplayCapture
         private static bool _megaCombo;              // 女神：true = 组合（同一方阵容，最多 3 位），false = 单选（任一方出现任一位即可）
         private const int MenuNone = 0, MenuMegami = 1, MenuSeason = 2, MenuPool = 3, MenuRank = 4;
         private static int _open;                    // 当前展开的下拉菜单（同时只展开一个）
-        private static bool _resizing;
+        private static readonly PressDrag _split = new();   // 分隔条 / 收起后的竖栏：按住拖动调宽度，点一下收起/展开
+        private static bool _sbDrag;                           // 正在拖列表的滚动条
+        private static float _sbOffset;
         private static float _listViewH = 300f;
         private static string _confirmDelete;        // 正在确认删除的录像
         private static string _search = "";
@@ -111,11 +113,11 @@ namespace FuruyoniReplayCapture
                 float dx;
                 if (Plugin.LibListCollapsed.Value)
                 {
-                    // 收起：只剩一条竖栏，点击展开
+                    // 收起：只剩一条竖栏，点一下展开；按住往右拖直接拉出列表
                     var strip = R(12, listTop, CollapsedW, listH);
-                    Art.Fill(strip, new Color(1, 1, 1, strip.Contains(Event.current.mousePosition) ? 0.14f : 0.08f));
+                    Art.Fill(strip, new Color(1, 1, 1, _split.Down ? 0.2f : strip.Contains(Event.current.mousePosition) ? 0.14f : 0.08f));
                     Text(R(12, listTop + listH / 2 - 90, CollapsedW, 180), "▶\n\n录\n像\n列\n表", 14, TextAnchor.MiddleCenter);
-                    if (GUI.Button(strip, GUIContent.none, GUIStyle.none)) Plugin.LibListCollapsed.Value = false;
+                    if (_split.Handle(strip) == PressDrag.Result.Click || _split.Dragging) Plugin.LibListCollapsed.Value = false;
                     dx = 12 + CollapsedW + 10;
                 }
                 else
@@ -309,27 +311,22 @@ namespace FuruyoniReplayCapture
             return y + head + rows * ChipRowH + 14;
         }
 
-        /// <summary>列表和详情之间的分隔条：拖动调宽度，点 ◀ 收起列表。</summary>
+        /// <summary>列表和详情之间的分隔条：整条都能按住拖动调宽度，点一下收起列表。</summary>
         private static float DrawSplitter(float x, float y, float h, float minW, float maxW, float lw)
         {
             var e = Event.current;
-            var bar = R(x + 2, y, Splitter - 4, h);
-            var btn = R(x + 1, y, Splitter - 2, 40);
+            var bar = R(x, y, Splitter, h);
             bool hover = bar.Contains(e.mousePosition);
-            Art.Fill(bar, new Color(1, 1, 1, _resizing ? 0.3f : hover ? 0.18f : 0.07f));
+            Art.Fill(R(x + 2, y, Splitter - 4, h), new Color(1, 1, 1, _split.Dragging ? 0.3f : hover || _split.Down ? 0.18f : 0.07f));
+            Text(R(x, y + h / 2 - 44, Splitter, 20), "◀", 11, TextAnchor.MiddleCenter);
             for (int k = 0; k < 3; k++) Art.Fill(R(x + Splitter / 2 - 1, y + h / 2 - 12 + k * 10, 2, 6), new Color(1, 1, 1, 0.6f));
-            Art.Fill(btn, new Color(1, 1, 1, btn.Contains(e.mousePosition) ? 0.3f : 0.15f));
-            Text(R(x, y, Splitter, 40), "◀", 11, TextAnchor.MiddleCenter);
-            if (e.type == EventType.MouseDown && e.button == 0 && btn.Contains(e.mousePosition))
-            { Plugin.LibListCollapsed.Value = true; e.Use(); return lw; }
-            if (e.type == EventType.MouseDown && e.button == 0 && bar.Contains(e.mousePosition)) { _resizing = true; e.Use(); }
-            if (_resizing && e.type == EventType.MouseDrag)
+            var r = _split.Handle(bar);
+            if (_split.Dragging)
             {
                 lw = Mathf.Clamp(e.mousePosition.x / U - 12 - Splitter / 2, minW, maxW);
                 Plugin.LibListWidth.Value = Mathf.Round(lw);
-                e.Use();
             }
-            if (_resizing && (e.type == EventType.MouseUp || e.rawType == EventType.MouseUp)) _resizing = false;
+            if (r == PressDrag.Result.Click) Plugin.LibListCollapsed.Value = true;
             return lw;
         }
 
@@ -390,13 +387,54 @@ namespace FuruyoniReplayCapture
             var view = R(x, y, w, h);
             float contentH = Math.Max(h, _list.Count * RowH);
             var content = new Rect(0, 0, (w - 18) * U, contentH * U);
-            _scroll = GUI.BeginScrollView(view, _scroll, content);
+            ListScrollbar(x, y, w, h, contentH);
+            // 不用 IMGUI 自带的滚动条（太窄，稍微偏一点就按到列表行上），自己画一个判定区更宽的
+            _scroll = GUI.BeginScrollView(view, _scroll, content, false, false, GUIStyle.none, GUIStyle.none);
             int first = Mathf.Max(0, (int)(_scroll.y / U / RowH) - 1);
             int last = Mathf.Min(_list.Count, first + (int)(h / RowH) + 3);
             for (int i = first; i < last; i++) DrawRow(_list[i], i * RowH, w - 18, i);
             if (_list.Count == 0)
                 Text(R(12, 12, w - 40, 28), ReplayIndex.Scanning ? "正在读取录像…" : "没有符合条件的录像");
             GUI.EndScrollView();
+            DrawListScrollbar(x, y, w, h, contentH);
+        }
+
+        private const float SbW = 18f, SbHit = 34f;   // 滚动条显示宽度 / 判定宽度（向列表里多伸出一截）
+
+        private static Rect ThumbRect(float x, float y, float w, float h, float contentH, out float track, out float maxScroll)
+        {
+            float thumbH = Mathf.Max(40f, h * h / contentH);
+            track = h - thumbH;
+            maxScroll = (contentH - h) * U;
+            float frac = maxScroll > 0 ? Mathf.Clamp01(_scroll.y / maxScroll) : 0f;
+            return R(x + w - SbW + 4, y + track * frac, SbW - 8, thumbH);
+        }
+
+        /// <summary>滚动条的输入：要在列表行之前处理，按在判定区里就不会点到行上。</summary>
+        private static void ListScrollbar(float x, float y, float w, float h, float contentH)
+        {
+            var e = Event.current;
+            if (contentH <= h) { _sbDrag = false; return; }
+            var thumb = ThumbRect(x, y, w, h, contentH, out float track, out float maxScroll);
+            var hit = R(x + w - SbHit, y, SbHit, h);
+            if (e.type == EventType.MouseDown && e.button == 0 && hit.Contains(e.mousePosition))
+            {
+                _sbDrag = true;
+                _sbOffset = e.mousePosition.y >= thumb.y && e.mousePosition.y <= thumb.yMax ? e.mousePosition.y - thumb.y : thumb.height / 2;
+            }
+            if (!_sbDrag) return;
+            if (e.type == EventType.MouseUp || (e.type == EventType.Repaint && !Input.GetMouseButton(0))) { _sbDrag = false; if (e.type == EventType.MouseUp) e.Use(); return; }
+            if (track > 0) _scroll.y = Mathf.Clamp01((e.mousePosition.y - _sbOffset - y * U) / (track * U)) * maxScroll;
+            if (e.type == EventType.MouseDown || e.type == EventType.MouseDrag) e.Use();
+        }
+
+        private static void DrawListScrollbar(float x, float y, float w, float h, float contentH)
+        {
+            if (contentH <= h) return;
+            var thumb = ThumbRect(x, y, w, h, contentH, out _, out _);
+            bool hover = R(x + w - SbHit, y, SbHit, h).Contains(Event.current.mousePosition);
+            Art.Fill(R(x + w - SbW + 6, y, SbW - 12, h), new Color(1, 1, 1, 0.05f));
+            Art.Fill(thumb, new Color(1, 1, 1, _sbDrag ? 0.55f : hover ? 0.42f : 0.28f));
         }
 
         private static void DrawRow(ReplayIndex.Entry e, float y, float w, int i)

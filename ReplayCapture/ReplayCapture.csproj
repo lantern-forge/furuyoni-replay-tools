@@ -12,6 +12,9 @@
     <!-- Game install folder; override with: dotnet build -p:GameDir="..." -->
     <GameDir Condition="'$(GameDir)' == ''">$(MSBuildThisFileDirectory)..\..\Furuyoni Digital</GameDir>
     <BepInExDir>$(GameDir)\BepInEx</BepInExDir>
+    <!-- 局域网网页版录像库：只在本地有 web.local 文件时编译进去（公开发布的版本不带）；也可以用 -p:WebViewer=true/false 指定 -->
+    <WebViewer Condition="'$(WebViewer)' == '' And Exists('$(MSBuildThisFileDirectory)web.local')">true</WebViewer>
+    <DefineConstants Condition="'$(WebViewer)' == 'true'">$(DefineConstants);WEB</DefineConstants>
   </PropertyGroup>
 
   <ItemGroup>
@@ -27,7 +30,7 @@
 
   <ItemGroup>
     <EmbeddedResource Include="Assets\home_label.png" LogicalName="home_label.png" />
-    <EmbeddedResource Include="Assets\web_index.html" LogicalName="web_index.html" />
+    <EmbeddedResource Include="Assets\web_index.html" LogicalName="web_index.html" Condition="'$(WebViewer)' == 'true'" />
   </ItemGroup>
 
   <!-- Copy the built plugin into the game's plugin folder -->

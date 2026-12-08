@@ -1,3 +1,5 @@
+// 局域网网页版录像库：暂时只给自己用，公开发布的版本不编译（见 ReplayCapture.csproj 的 WebViewer）。
+#if WEB
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
@@ -413,3 +415,4 @@ namespace FuruyoniReplayCapture
         }
     }
 }
+#endif
