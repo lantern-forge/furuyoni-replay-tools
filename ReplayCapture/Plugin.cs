@@ -15,7 +15,7 @@ namespace FuruyoniReplayCapture
     {
         public const string Guid = "local.furuyoni.replaycapture";
         public const string Name = "Furuyoni Replay Capture";
-        public const string Version = "0.6.2";
+        public const string Version = "0.6.3";
 
         internal static ManualLogSource L;
         internal static BepInEx.Configuration.ConfigFile Cfg;

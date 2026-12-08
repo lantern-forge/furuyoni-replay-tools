@@ -160,7 +160,7 @@ namespace FuruyoniReplayCapture
 
         private static string Dmg(int v) => v < 0 ? "-" : v.ToString();
 
-        private static string CleanText(string t)
+        internal static string CleanText(string t)
         {
             // 结果是 IMGUI 富文本：先去掉游戏的 TMP 标签、转义尖括号，再加我们自己的颜色标签
             t = t.Replace("\r", "");

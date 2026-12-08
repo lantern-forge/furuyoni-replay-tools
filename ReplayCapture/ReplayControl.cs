@@ -4,6 +4,7 @@ using System.Linq;
 using HarmonyLib;
 using Il2CppCysharp.Threading.Tasks;
 using Il2CppFuruyoni.Core;
+using Il2CppFuruyoni.Utilities;
 using Il2CppFuruyoniNetwork;
 using Il2CppFuruyoniNetwork.Client;
 using Il2CppFuruyoniReplay;
@@ -47,6 +48,8 @@ namespace FuruyoniReplayCapture
         public static readonly List<int> TurnStarts = new();  // 每个回合开始的位置
         public static readonly List<int> TurnNos = new();
         public static readonly List<Mark> Damage = new();     // 命伤（不含再构成）
+        private static readonly List<Mark> AuraDamage = new(); // 裝受到的伤害（只在步骤列表里显示）
+        private static readonly List<Mark> ShuffleDamage = new(); // 重組牌庫的命伤（只在步骤列表里显示）
         public static int Count;
         private static int[] _recIndex = Array.Empty<int>();  // 位置 → 记录的 Index
         private static IntPtr _recordsPtr;
@@ -101,7 +104,9 @@ namespace FuruyoniReplayCapture
             _inLoad = false;
             // 换到“非录制方”视角时，这一方自己的牌在录像里是加密的；游戏只在“公开手牌”时解密（会连对手一起公开）。
             // 这里只解密这一方自己的动作，让他的手牌正常显示，对手仍然隐藏。
-            if (!_swapped || showHand || _loadedFile == null) return;
+            if (!_swapped || _loadedFile == null) return;
+            SwapSelectedCards(__instance);
+            if (showHand) return;
             try
             {
                 if (__instance.Encryptor == null || _loadedFile.Version < 2) return;
@@ -117,6 +122,37 @@ namespace FuruyoniReplayCapture
                 Plugin.L.LogInfo($"Unmasked {n} actions of player {CurrentLocal}");
             }
             catch (Exception e) { Plugin.L.LogWarning($"Unmask: {e.Message}"); }
+        }
+
+        /// <summary>
+        /// 游戏右键牌山时用 InitData.SelectedCards（录制方自己的通常牌）减去其他区域里的牌来算“牌山里还剩哪些”。
+        /// 换视角后这份列表仍是录制方的，牌山就会显示成对方的牌；这里换成当前这一方自己的通常牌（解密后的编号）。
+        /// </summary>
+        private static void SwapSelectedCards(ReplayManager rm)
+        {
+            try
+            {
+                var init = _loadedFile.InitData;
+                var enc = rm.Encryptor;
+                if (init?.CardZones == null || init.SelectedCards == null) return;
+                var ids = new List<int>();
+                foreach (var z in init.CardZones)
+                {
+                    if (z == null || z.PlayerId != CurrentLocal || z.Type != 257 || z.Cards == null) continue;
+                    foreach (int c in z.Cards)
+                    {
+                        int id = c;
+                        if (id < 0) { if (enc == null) return; id = enc.DecryptCard(id); }
+                        ids.Add(id);
+                    }
+                }
+                if (ids.Count == 0) return;
+                ids.Sort();
+                init.SelectedCards.Clear();
+                foreach (int id in ids) init.SelectedCards.Add(id);
+                Plugin.L.LogInfo($"SelectedCards -> player {CurrentLocal}: {string.Join(",", ids)}");
+            }
+            catch (Exception e) { Plugin.L.LogWarning($"SwapSelectedCards: {e.Message}"); }
         }
 
         [HarmonyPostfix]
@@ -351,17 +387,18 @@ namespace FuruyoniReplayCapture
             if (recs == null) return;
             if (recs.Pointer == _recordsPtr && recs.Count == Count) return;
             _recordsPtr = recs.Pointer;
-            Steps.Clear(); TurnStarts.Clear(); TurnNos.Clear(); Damage.Clear(); _displayFrom.Clear();
+            Steps.Clear(); TurnStarts.Clear(); TurnNos.Clear(); Damage.Clear(); AuraDamage.Clear(); ShuffleDamage.Clear(); _displayFrom.Clear();
             Count = recs.Count;
             _recIndex = new int[Count];
             _nextGsAfter = new int[Count];
 
             var life = new Dictionary<int, int>();
+            var aura = new Dictionary<int, int>();
             try
             {
                 var zones = _rm.InitData?.TokenZones;
                 if (zones != null)
-                    for (int i = 0; i < zones.Count; i++) { var z = zones[i]; if (z != null && z.Type == 513) life[z.ID] = z.PlayerId; }
+                    for (int i = 0; i < zones.Count; i++) { var z = zones[i]; if (z == null) continue; if (z.Type == 513) life[z.ID] = z.PlayerId; else if (z.Type == 514) aura[z.ID] = z.PlayerId; }
             }
             catch { }
 
@@ -398,15 +435,24 @@ namespace FuruyoniReplayCapture
                 else if (g > 0 && prevGs && !seen.Contains(g)) AddStep(i);
                 if (g > 0) seen.Add(g);
 
+                if (t == 2 && a.ActionReason == 10003)
+                {
+                    var tm = a.Payload?.TryCast<TokenMovePayload>();
+                    if (tm != null && tm.MoveCount > 0 && life.TryGetValue(tm.OriginZoneId, out int so))
+                        ShuffleDamage.Add(new Mark { Pos = i, Player = so, Count = tm.MoveCount, Reason = a.ActionReason });
+                }
                 if (t == 2 && a.ActionReason != 10003)
                 {
                     var tm = a.Payload?.TryCast<TokenMovePayload>();
                     if (tm != null && tm.MoveCount > 0 && life.TryGetValue(tm.OriginZoneId, out int owner))
                         Damage.Add(new Mark { Pos = i, Player = owner, Count = tm.MoveCount, Reason = a.ActionReason });
+                    else if (tm != null && tm.MoveCount > 0 && a.ActionReason >= 10000 && a.ActionReason <= 10002 && aura.TryGetValue(tm.OriginZoneId, out int ao))
+                        AuraDamage.Add(new Mark { Pos = i, Player = ao, Count = tm.MoveCount, Reason = a.ActionReason });
                 }
                 prevGs = false;
             }
             MoveStepsToPlayedCards(recs);
+            MoveStepsAfterActions(recs);
             BuildStepInfos(recs);
             {
                 int next = int.MaxValue;
@@ -466,40 +512,127 @@ namespace FuruyoniReplayCapture
 
         // ------------------------------------------------------------------ 每一步的说明
 
-        private struct StepInfo
+        /// <summary>
+        /// 基本動作和“選擇”：停点从动作开始挪到动作做完（同一组记录之后），停下时看到的就是结果。
+        /// </summary>
+        private static void MoveStepsAfterActions(Il2CppSystem.Collections.Generic.List<ReplayRecord> recs)
         {
-            public int Kind;      // 0 其它 1 使用卡牌 2 對應 3 基本動作 4 阶段 5 某张牌的效果 6 承受伤害 7 选择 8 女神能力 9 卡牌发动 10 卡牌结算完 11 再起
-            public int Player, Basic, Phase, Dmg1, Dmg2;
+            var list = Steps.ToList();
+            var set = new HashSet<int>(list);
+            for (int si = 0; si < list.Count; si++)
+            {
+                int st = list[si];
+                if (_displayFrom.ContainsKey(st) || st >= Count) continue;
+                var a = ActionAt(recs, st);
+                if (a == null || a.Group == 0 || a.ActionType == 11 || a.ActionType == 205) continue;
+                uint g = a.Group;
+                bool basic = false, choose = a.ActionType == 303;
+                int last = st;
+                int limit = si + 1 < list.Count ? list[si + 1] : Count;
+                for (int k = st; k < limit && k < st + 16; k++)
+                {
+                    ReplayRecord r;
+                    try { r = recs[k]; } catch { break; }
+                    if (r == null) break;
+                    var b = r.Action;
+                    if (b == null) { if (r.GameState != null) continue; break; }
+                    bool log = b.ActionType == 1000 || b.ActionType == 1001;
+                    if (b.Group != g && !(choose && log)) break;
+                    if (b.ActionType == 5)
+                    {
+                        var mk = b.Payload?.TryCast<ShowMarkPayload>();
+                        if (mk != null && mk.Type >= 1 && mk.Type <= 6) basic = true;
+                    }
+                    last = k;
+                }
+                if (!basic && !choose) continue;
+                int e = last + 1;
+                if (e >= limit || e == st) continue;
+                set.Remove(st); set.Add(e);
+                _displayFrom[e] = st;
+            }
+            Steps.Clear();
+            Steps.AddRange(set.OrderBy(x => x));
+        }
+
+        // ------------------------------------------------------------------ 每一步的说明
+
+        private class StepInfo
+        {
+            public int Src;       // 这一步对应的事件从哪条记录开始（打牌 = 宣言；基本動作 = 动作开始）
+            public int Kind;      // 0 其它 1 使用卡牌 2 對應 3 基本動作 4 阶段 5 某张牌的效果 6 承受伤害 7 选择 8 女神能力 9 卡牌发动 10 卡牌结算完 11 再起 12 破棄 13 重組牌庫
+            public int Player, Basic, Phase;
+            public int Life1, Life2, Aura1, Aura2;
+            public int DistBefore = -1, DistAfter = -1;   // 这一步前后的实际距离（局面同步记录里的 RealDistance）
             public string Card;   // 卡牌编号（显示时再翻译成卡名）
+            public string Cover;  // 基本動作盖的牌
+            public string Option; // 选择的选项
+            public readonly List<string> Destroyed = new();   // 这一步里被破棄的付與牌
+            public readonly List<string> Resurged = new();    // 这一步里再起的王牌
         }
         private static readonly List<StepInfo> StepInfos = new();
+        private static readonly Dictionary<int, int> _cardOwner = new();
+        private static readonly Dictionary<int, int> _zoneType = new();
+
+        private static int Decrypt(int id)
+        {
+            if (id >= 0) return id;
+            try { var enc = _rm.Encryptor; if (enc != null) return enc.DecryptCard(id); } catch { }
+            return id;
+        }
 
         private static string CardNum(int id)
         {
-            try { var all = _rm.InitData?.AllCardsData; if (all != null && all.ContainsKey(id)) return all[id]; } catch { }
+            try
+            {
+                id = Decrypt(id);
+                var all = _rm.InitData?.AllCardsData;
+                if (id > 0 && all != null && all.ContainsKey(id)) return all[id];
+            }
+            catch { }
             return null;
+        }
+
+        private static string OptionText(ActionMessage a)
+        {
+            try
+            {
+                var p = a.Payload?.TryCast<ChooseOptionPayload>();
+                string t = DataParser.ParseEffectTextWithArray(a.ActionReason, p?.DescriptionArgs);
+                if (string.IsNullOrEmpty(t)) return null;
+                t = Art.CleanText(t).Replace("\n", " ").Trim();
+                return t.Length > 24 ? t.Substring(0, 24) + "…" : t;
+            }
+            catch { return null; }
         }
 
         private static void BuildStepInfos(Il2CppSystem.Collections.Generic.List<ReplayRecord> recs)
         {
             StepInfos.Clear();
+            _cardOwner.Clear(); _zoneType.Clear();
+            try
+            {
+                var zs = _rm.InitData?.CardZones;
+                if (zs != null)
+                    for (int i = 0; i < zs.Count; i++)
+                    {
+                        var z = zs[i];
+                        if (z == null) continue;
+                        _zoneType[z.ID] = z.Type;
+                        if (z.Cards != null) for (int c = 0; c < z.Cards.Count; c++) _cardOwner[Decrypt(z.Cards[c])] = z.PlayerId;
+                    }
+            }
+            catch { }
+
             // 每条记录处理时“正在使用中”的牌（宣言时入栈，从使用区移走时出栈；對應会叠在上面）
             var curAt = new string[Count];
             var stack = new List<(int id, string num)>();
             for (int i = 0; i < Count; i++)
             {
                 var a = ActionAt(recs, i);
-                if (a != null)
+                if (a != null && a.ActionType == 205)
                 {
-                    try
-                    {
-                        if (a.ActionType == 205)
-                        {
-                            var cp = a.Payload?.TryCast<CardPayload>();
-                            if (cp != null) stack.Add((cp.CardId, CardNum(cp.CardId)));
-                        }
-                    }
-                    catch { }
+                    try { var cp = a.Payload?.TryCast<CardPayload>(); if (cp != null) stack.Add((cp.CardId, CardNum(cp.CardId))); } catch { }
                 }
                 curAt[i] = stack.Count > 0 ? stack[^1].num : null;
                 if (a != null && a.ActionType == 1 && a.ActionReason == 5 && stack.Count > 0)
@@ -518,9 +651,10 @@ namespace FuruyoniReplayCapture
             foreach (int st in Steps)
             {
                 var info = new StepInfo();
+                int src = _displayFrom.TryGetValue(st, out int from) ? from : st;
+                info.Src = src;
                 try
                 {
-                    int src = _displayFrom.TryGetValue(st, out int from) ? from : st;
                     var a = src < Count ? ActionAt(recs, src) : null;
                     if (a == null) { }
                     else if (a.ActionType == 205)
@@ -539,16 +673,21 @@ namespace FuruyoniReplayCapture
                     {
                         uint g = a.Group;
                         int player = a.PlayerId;
-                        for (int k = src; k < Count && k < src + 12 && g > 0; k++)
+                        for (int k = src; k < Count && k < src + 16 && g > 0; k++)
                         {
                             var b = ActionAt(recs, k);
                             if (b == null) continue;
-                            if (b.Group != g) break;
+                            if (b.Group != g) { if (b.ActionType == 1000 || b.ActionType == 1001) { info.Option ??= OptionText(b); } continue; }
                             if (player <= 0 && b.PlayerId > 0) player = b.PlayerId;
                             if (b.ActionType == 5)
                             {
                                 var mk = b.Payload?.TryCast<ShowMarkPayload>();
                                 if (mk != null && mk.Type >= 1 && mk.Type <= 6) { info.Kind = 3; info.Basic = mk.Type; }
+                            }
+                            else if (b.ActionType == 1 && b.ActionReason == 3)
+                            {
+                                var mv = b.Payload?.TryCast<CardMovePayload>();
+                                if (mv?.CardIds != null && mv.CardIds.Count > 0) info.Cover = CardNum(mv.CardIds[0]) ?? "";
                             }
                         }
                         info.Player = player;
@@ -557,22 +696,30 @@ namespace FuruyoniReplayCapture
                             switch (a.ActionType)
                             {
                                 case 301:
-                                    info.Kind = 6;
-                                    info.Basic = a.Payload?.TryCast<AssignDamagePayload>()?.DamageChoose ?? 0;
+                                    var ad = a.Payload?.TryCast<AssignDamagePayload>();
+                                    info.Kind = ad != null && ad.DamageReason == 10003 ? 13 : 6;
+                                    info.Basic = ad?.DamageChoose ?? 0;
                                     break;
                                 case 303: info.Kind = 7; break;
                                 case 9: info.Kind = 8; break;
-                                case 4: info.Kind = 11; break;
+                                case 4:
+                                    var rm = a.Payload?.TryCast<ShowMarkPayload>();
+                                    if (rm != null) { info.Kind = 11; info.Card = CardNum(rm.Description); info.Player = _cardOwner.TryGetValue(rm.Description, out var ow) ? ow : 0; }
+                                    break;
                                 case 19:
                                     var sc = a.Payload?.TryCast<ShowCardPayload>();
                                     if (sc != null) { info.Kind = 9; info.Card = CardNum(sc.CardId); }
                                     break;
                                 case 1 when a.ActionReason == 5:
                                     var mv = a.Payload?.TryCast<CardMovePayload>();
-                                    if (mv?.CardIds != null && mv.CardIds.Count > 0) { info.Kind = 10; info.Card = CardNum(mv.CardIds[0]); }
+                                    if (mv?.CardIds != null && mv.CardIds.Count > 0)
+                                    {
+                                        info.Card = CardNum(mv.CardIds[0]);
+                                        info.Kind = _zoneType.TryGetValue(mv.OriginZoneId, out var zt) && zt == 262 ? 12 : 10;
+                                    }
                                     break;
                             }
-                            if ((info.Kind == 9 || info.Kind == 10) && info.Card == null) info.Kind = 0;
+                            if (info.Kind is 9 or 10 or 11 or 12 && info.Card == null) info.Kind = 0;
                         }
                         if (info.Kind == 0 && curAt[Math.Min(src, Count - 1)] != null) { info.Kind = 5; info.Card = curAt[Math.Min(src, Count - 1)]; }
                     }
@@ -581,48 +728,145 @@ namespace FuruyoniReplayCapture
                 StepInfos.Add(info);
             }
 
-            // 命伤算到它所在的那一步
+            // 每一步的事件范围 = [Src, 下一步的 Src)：伤害、破棄、再起都算到所在的那一步
+            int StepOf(int pos)
+            {
+                int k = -1;
+                for (int i = 0; i < StepInfos.Count && StepInfos[i].Src <= pos; i++) k = i;
+                return k;
+            }
             foreach (var m in Damage)
             {
-                int k = StepAt(m.Pos) - 1;
-                if (k < 0 || k >= StepInfos.Count) continue;
+                int k = StepOf(m.Pos); if (k < 0) continue;
+                if (m.Player == 1) StepInfos[k].Life1 += m.Count; else StepInfos[k].Life2 += m.Count;
+            }
+            foreach (var m in ShuffleDamage)
+            {
+                int k = StepOf(m.Pos); if (k < 0) continue;
+                if (m.Player == 1) StepInfos[k].Life1 += m.Count; else StepInfos[k].Life2 += m.Count;
+            }
+            foreach (var m in AuraDamage)
+            {
+                int k = StepOf(m.Pos); if (k < 0) continue;
+                if (m.Player == 1) StepInfos[k].Aura1 += m.Count; else StepInfos[k].Aura2 += m.Count;
+            }
+
+            // 距离：每条记录处理完时最近一次局面同步的 RealDistance
+            var distAt = new int[Count];
+            var gsAt = new bool[Count];
+            int dist = -1;
+            for (int i = 0; i < Count; i++)
+            {
+                try
+                {
+                    var r = recs[i];
+                    if (r != null && r.Action == null && r.GameState != null)
+                    {
+                        var bs = r.GameState.BoardStatus;
+                        if (bs != null) { dist = bs.RealDistance; gsAt[i] = true; }
+                    }
+                }
+                catch { }
+                distAt[i] = dist;
+            }
+            for (int k = 0; k < StepInfos.Count; k++)
+            {
                 var inf = StepInfos[k];
-                if (m.Player == 1) inf.Dmg1 += m.Count; else inf.Dmg2 += m.Count;
-                StepInfos[k] = inf;
+                int end = k + 1 < StepInfos.Count ? StepInfos[k + 1].Src : Count;   // 事件范围 [Src, end)
+                inf.DistBefore = inf.Src > 0 ? distAt[Math.Min(inf.Src, Count) - 1] : -1;
+                inf.DistAfter = end > 0 ? distAt[Math.Min(end, Count) - 1] : -1;
+                if (inf.Kind == 3)
+                {
+                    // 基本動作：取动作做完后的第一个局面同步
+                    for (int i = Steps[k]; i < Math.Min(end, Count); i++) if (gsAt[i]) { inf.DistAfter = distAt[i]; break; }
+                }
+            }
+            for (int i = 0; i < Count; i++)
+            {
+                var a = ActionAt(recs, i);
+                if (a == null) continue;
+                try
+                {
+                    if (a.ActionType == 1 && a.ActionReason != 14)
+                    {
+                        var mv = a.Payload?.TryCast<CardMovePayload>();
+                        if (mv?.CardIds == null || mv.CardIds.Count == 0) continue;
+                        if (!_zoneType.TryGetValue(mv.OriginZoneId, out var zo) || zo != 262) continue;
+                        if (!_zoneType.TryGetValue(mv.TargetZoneId, out var zt) || zt < 259 || zt > 261) continue;
+                        int k = StepOf(i); if (k < 0) continue;
+                        string n = CardNum(mv.CardIds[0]);
+                        if (n != null && !(StepInfos[k].Kind == 12 && StepInfos[k].Card == n)) StepInfos[k].Destroyed.Add(n);
+                    }
+                    else if (a.ActionType == 4 && a.ActionReason == 15)
+                    {
+                        var rm = a.Payload?.TryCast<ShowMarkPayload>();
+                        int k = StepOf(i); if (rm == null || k < 0) continue;
+                        string n = CardNum(rm.Description);
+                        if (n != null && !(StepInfos[k].Kind == 11 && StepInfos[k].Card == n)) StepInfos[k].Resurged.Add(n);
+                    }
+                }
+                catch { }
             }
         }
 
         private static readonly string[] BasicNames = { "", "前進", "後退", "裝付", "聚氣", "離脫", "基本動作" };
+
+        private static string Side(int player) =>
+            player is 1 or 2 ? (player == CurrentLocal ? "<color=#7fc0ff>我方</color>" : "<color=#ff8a80>對方</color>") : "";
+
+        private static string Name(string num) => string.IsNullOrEmpty(num) ? "?" : Art.CardName(num);
 
         /// <summary>第 idx 步（从 0 开始）的说明文字（带颜色）。</summary>
         public static string StepText(int idx, bool withDamage = true)
         {
             if (idx < 0 || idx >= StepInfos.Count) return "";
             var s = StepInfos[idx];
-            bool me = s.Player == CurrentLocal;
-            string who = s.Player is 1 or 2 ? (me ? "<color=#7fc0ff>我方</color>" : "<color=#ff8a80>對方</color>") : "";
-            string card = string.IsNullOrEmpty(s.Card) ? "?" : Art.CardName(s.Card);
-            string t = s.Kind switch
+            string who = Side(s.Player);
+            string card = Name(s.Card);
+            string t;
+            switch (s.Kind)
             {
-                1 => $"{who} 使用「{card}」",
-                2 => $"{who} <color=#d0a0ff>對應</color>「{card}」",
-                3 => $"{who} {BasicNames[s.Basic]}",
-                4 => s.Phase switch { 1 => "回合開始", 2 => $"{who}回合 開始階段", 4 => "結束階段", _ => "階段" },
-                5 => $"「{card}」的效果",
-                6 => $"{who} 承受傷害" + (s.Basic == 1 ? "（裝）" : s.Basic == 2 ? "（命）" : ""),
-                7 => $"{who} 選擇",
-                8 => $"{who} 女神能力",
-                9 => $"「{card}」發動",
-                10 => $"「{card}」結算完畢",
-                11 => $"{who} 再起",
-                _ => who.Length > 0 ? $"{who} 效果處理" : "效果處理",
-            };
+                case 1: t = $"{who} 使用「{card}」"; break;
+                case 2: t = $"{who} <color=#d0a0ff>對應</color>「{card}」"; break;
+                case 3:
+                    t = $"{who} {BasicNames[s.Basic]}";
+                    if ((s.Basic is 1 or 2 or 5) && s.DistAfter >= 0) t += $"<color=#ffe680>{s.DistAfter}</color>";
+                    if (s.Cover != null)
+                        t += ShowHand || s.Player == CurrentLocal || s.Cover.Length == 0
+                            ? (s.Cover.Length > 0 ? $"（蓋「{Name(s.Cover)}」）" : "（蓋牌）") : "（蓋牌）";
+                    break;
+                case 4: t = s.Phase switch { 1 => "回合開始", 2 => $"{who}回合 開始階段", 4 => "結束階段", _ => "階段" }; break;
+                case 5: t = $"「{card}」的效果"; break;
+                case 6: t = $"{who} 承受傷害" + (s.Basic == 1 ? "（裝）" : s.Basic == 2 ? "（命）" : ""); break;
+                case 13: t = $"{who} 重組牌庫"; break;
+                case 7: t = s.Option != null ? $"{who} 選擇「{s.Option}」" : $"{who} 選擇"; break;
+                case 8: t = $"{who} 女神能力"; break;
+                case 9: t = $"「{card}」發動"; break;
+                case 10: t = $"「{card}」結算完畢"; break;
+                case 11: t = $"{who} 「{card}」<color=#ffd27f>再起</color>"; break;
+                case 12: t = $"「{card}」<color=#c0c0c0>破棄</color>"; break;
+                default: t = who.Length > 0 ? $"{who} 效果處理" : "效果處理"; break;
+            }
+            if (s.Kind != 3 && s.DistBefore >= 0 && s.DistAfter >= 0 && s.DistBefore != s.DistAfter)
+                t += $" · 距離<color=#ffe680>{s.DistBefore}→{s.DistAfter}</color>";
+            foreach (var n in s.Resurged) t += $" · 「{Name(n)}」<color=#ffd27f>再起</color>";
+            foreach (var n in s.Destroyed) t += $" · 「{Name(n)}」<color=#c0c0c0>破棄</color>";
             if (withDamage)
             {
-                int mine = CurrentLocal == 1 ? s.Dmg1 : s.Dmg2, theirs = CurrentLocal == 1 ? s.Dmg2 : s.Dmg1;
-                if (theirs > 0) t += $"  <color=#ff8a80>對方命-{theirs}</color>";
-                if (mine > 0) t += $"  <color=#7fc0ff>我方命-{mine}</color>";
+                bool p1 = CurrentLocal == 1;
+                t += Dmg("對方", "#ffb4ac", "#ff4a3d", p1 ? s.Aura2 : s.Aura1, p1 ? s.Life2 : s.Life1);
+                t += Dmg("我方", "#b4dcff", "#3d9bff", p1 ? s.Aura1 : s.Aura2, p1 ? s.Life1 : s.Life2);
             }
+            return t;
+        }
+
+        /// <summary>伤害标注：裝伤颜色浅，命伤颜色深（加粗）。</summary>
+        private static string Dmg(string who, string light, string deep, int aura, int life)
+        {
+            if (aura <= 0 && life <= 0) return "";
+            var t = $"  <color={light}>{who}</color>";
+            if (aura > 0) t += $"<color={light}>裝-{aura}</color>";
+            if (life > 0) t += (aura > 0 ? " " : "") + $"<b><color={deep}>命-{life}</color></b>";
             return t;
         }
 
@@ -1070,6 +1314,8 @@ namespace FuruyoniReplayCapture
 
         public static Rect PopupRect;
         private static int _listTurn = -2;       // 正在显示的回合在 TurnStarts 里的下标（-1 = 第一回合之前）
+        public static Rect ListBridge => _listBridge;
+        private static Rect _listBridge;         // 进度条和列表之间的区域：鼠标经过这里列表不关
 
         private static int TurnIndexAt(int pos)
         {
@@ -1084,13 +1330,14 @@ namespace FuruyoniReplayCapture
             var mp = e.mousePosition;
             int n = Math.Max(1, Count);
             bool overTrack = track.Contains(mp) && !_dragging;
-            bool overList = _listTurn > -2 && PopupRect.Contains(mp);
+            bool overList = _listTurn > -2 && (PopupRect.Contains(mp) || _listBridge.Contains(mp));
+            if (_dragging) { _listTurn = -2; PopupRect = default; _listBridge = default; return; }
             if (overTrack)
             {
                 int at = Mathf.RoundToInt((mp.x - track.x) / track.width * n);
                 _listTurn = TurnIndexAt(at);
             }
-            else if (!overList) { _listTurn = -2; PopupRect = default; return; }
+            if (!overTrack && !overList) { _listTurn = -2; PopupRect = default; _listBridge = default; return; }
 
             int lo = _listTurn < 0 ? 0 : TurnStarts[_listTurn];
             int hi = _listTurn + 1 < TurnStarts.Count ? TurnStarts[_listTurn + 1] : int.MaxValue;
@@ -1098,7 +1345,7 @@ namespace FuruyoniReplayCapture
             for (int i = 0; i < Steps.Count; i++) if (Steps[i] >= lo && Steps[i] < hi) rows.Add(i);
             if (rows.Count == 0) { PopupRect = default; return; }
 
-            const float rowH = 24f, colW = 300f, pad = 8f, headH = 26f;
+            const float rowH = 24f, colW = 400f, pad = 8f, headH = 26f;
             float barBottom = BarRect.yMax / Ui.U, barTop = BarRect.y / Ui.U;
             bool below = barTop + (BarRect.height / Ui.U) / 2 < Ui.LH / 2;
             float room = (below ? Ui.LH - barBottom : barTop) - 2 * pad - headH - 6;
@@ -1108,12 +1355,12 @@ namespace FuruyoniReplayCapture
             int inCol = (shown + cols - 1) / cols;
             float w = colW * cols + 2 * pad, h = headH + inCol * rowH + 2 * pad;
             float lx = Mathf.Clamp(mp.x / Ui.U - (overTrack ? w / 2 : 0), 0, Ui.LW - w);
-            if (!overTrack) lx = PopupRect.x / Ui.U;
+            if (!overTrack && PopupRect.width > 0) lx = PopupRect.x / Ui.U;
             float ly = below ? barBottom + 2 : barTop - h - 2;
-            // 列表和进度条之间不留空隙，鼠标移过去时不会关掉
             PopupRect = Ui.R(lx, ly, w, h);
-            var hold = below ? Ui.R(lx, barBottom - 42, w, 46) : Ui.R(lx, barTop - 4, w, 50);
-            if (!overTrack && !PopupRect.Contains(mp) && !hold.Contains(mp)) { _listTurn = -2; PopupRect = default; return; }
+            // 进度条到列表之间（控制条下半部分）也算在列表里
+            float ty = track.y / Ui.U, tb = track.yMax / Ui.U;
+            _listBridge = below ? Ui.R(lx, tb - 2, w, ly - tb + 4) : Ui.R(lx, ly + h - 2, w, ty - (ly + h) + 4);
 
             Panel.Backdrop(PopupRect);
             int turnNo = _listTurn >= 0 ? TurnNos[_listTurn] : 0;
