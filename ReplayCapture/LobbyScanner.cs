@@ -17,6 +17,9 @@ namespace FuruyoniReplayCapture
         public bool IsRank;
         public int Rank1 = -1, Rank2 = -1;      // 段位：0 = 一段 … 9 = 十段，-1 = 未知
         public float SeenAt;
+        // 双方阵容（女神 id）：负数 = 被禁用，0 = 还没选。三拾一舍每人 3 个，其他规则每人 2 个
+        public int[] Chars1 = Array.Empty<int>(), Chars2 = Array.Empty<int>();
+        public bool HasLineup => Chars1.Length > 0 || Chars2.Length > 0;
         public string Name => $"{Name1} vs {Name2}";
 
         public SimpleLobbyInfo ToSimple()
@@ -81,9 +84,26 @@ namespace FuruyoniReplayCapture
             {
                 var id = new CSteamID { m_SteamID = s.LobbyId };
                 if (int.TryParse(SteamMatchmaking.GetLobbyData(id, "SEASON"), out var se)) r.Season = se;
+                ParseLineup(r, SteamMatchmaking.GetLobbyData(id, "L_C"));
             }
             catch { }
             return r;
+        }
+
+        /// <summary>
+        /// 大厅数据 "L_C"：房主的女神在前、另一方在后，用逗号连接；被禁用的取负数，没选的是 0。
+        /// </summary>
+        internal static void ParseLineup(RoomInfo r, string s)
+        {
+            if (string.IsNullOrEmpty(s)) return;
+            var ids = new List<int>();
+            foreach (var p in s.Split(','))
+                if (int.TryParse(p.Trim(), out var v)) ids.Add(v);
+            if (ids.Count == 0) return;
+            int per = r.Rule == 2 ? 3 : 2;
+            if (ids.Count != per * 2) per = (ids.Count + 1) / 2;
+            r.Chars1 = ids.GetRange(0, Math.Min(per, ids.Count)).ToArray();
+            r.Chars2 = ids.Count > per ? ids.GetRange(per, ids.Count - per).ToArray() : Array.Empty<int>();
         }
 
         private static void Request(float now)
@@ -158,6 +178,7 @@ namespace FuruyoniReplayCapture
             if (int.TryParse(SteamMatchmaking.GetLobbyData(id, "R"), out var rk)) r.IsRank = rk != 0;
             if (int.TryParse(SteamMatchmaking.GetLobbyData(id, "SEASON"), out var se)) r.Season = se;
             if (int.TryParse(SteamMatchmaking.GetLobbyData(id, "CP"), out var cp)) r.CardPool = cp;
+            ParseLineup(r, SteamMatchmaking.GetLobbyData(id, "L_C"));
 
             if (!_loggedSample)
             {

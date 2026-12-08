@@ -206,6 +206,9 @@ namespace FuruyoniReplayCapture
             int pi;
             try { pi = _rm._playIndex; } catch { return true; }
             if (pi < 0 || pi >= _nextGsAfter.Length || _nextGsAfter[pi] >= StopAt) return true;
+            // 第一次出现新卡（游戏中途生成的牌，编号 ≥ 50）的同步记录必须应用：卡牌状态只由同步记录建立，
+            // 跳过的话后面的记录查不到这张牌，游戏在 UsingCardItem.SetCardEffect 里报空引用，回放卡在“跳转中”。
+            if (_gsNewCards != null && pi < _gsNewCards.Length && _gsNewCards[pi]) { _keptGs++; return true; }
             _skipGs++;
             __result = new UniTask();
             return false;
@@ -336,6 +339,7 @@ namespace FuruyoniReplayCapture
                     _wantPlay = false;
                     if (_rm._playIndex < Count) _rm.SetAutoPlay(true);
                 }
+                if (_seeking) Watchdog(now);
                 if (_seeking && (_stopHit || (StopAt < 0 && !_wantPlay && !_rm._autoPlay && !_rm._processing)))
                 {
                     _stopHit = false;
@@ -345,6 +349,27 @@ namespace FuruyoniReplayCapture
                 if (!Panel.Visible && !Busy) Hotkeys();
             }
             catch (Exception e) { Plugin.L.LogWarning($"ReplayControl: {e.Message}"); }
+        }
+
+        private static int _stallPi = -1, _stallTries;
+        private static float _stallSince;
+
+        /// <summary>
+        /// 快进时游戏处理某条记录出错（游戏自己的异常会让这条记录永远“处理中”），回放就会一直停在“跳转中”。
+        /// 同一条记录卡住超过 3 秒：先让游戏重新处理，还不行就跳过这条记录继续。
+        /// </summary>
+        private static void Watchdog(float now)
+        {
+            if (_reloadStage != 0 || !_rm._processing) { _stallPi = -1; return; }
+            int pi = _rm._playIndex;
+            if (pi != _stallPi) { _stallPi = pi; _stallSince = now; _stallTries = 0; return; }
+            if (now - _stallSince < 3f) return;
+            _stallTries++;
+            if (_stallTries >= 2) _rm._playIndex = pi + 1;
+            Plugin.L.LogWarning($"Replay jump stalled at record {pi}, {(_stallTries >= 2 ? "skipping it" : "retrying")}");
+            _rm._processing = false;
+            _stallSince = now;
+            if (_stallTries >= 2) _stallPi = -1;
         }
 
         /// <summary>正在实时观战（观战画面也有回放按钮，但不能用控制条）。收到观战记录时置位，载入录像文件时清除。</summary>
@@ -405,7 +430,8 @@ namespace FuruyoniReplayCapture
         private static bool _replayStarted;
         private static int _idleFrames;
         private static int[] _nextGsAfter;      // 每条记录之后的下一条“局面同步”记录位置（没有 = int.MaxValue）
-        private static int _skipGs, _skipBanner;
+        private static int _skipGs, _skipBanner, _keptGs;
+        private static bool[] _gsNewCards;      // 这条“局面同步”记录里有之前的同步记录都没出现过的卡
         private static void RebuildIfNeeded()
         {
             var recs = _rm.Records;
@@ -486,6 +512,22 @@ namespace FuruyoniReplayCapture
                     _nextGsAfter[i] = next;
                     try { var r = recs[i]; if (r != null && r.Action == null && r.GameState != null) next = i; } catch { }
                 }
+                _gsNewCards = new bool[Count];
+                var cardIds = new HashSet<int>();
+                int nNew = 0;
+                for (int i = 0; i < Count; i++)
+                {
+                    try
+                    {
+                        var r = recs[i];
+                        var cs = r != null && r.Action == null ? r.GameState?.CardsStatus : null;
+                        if (cs == null) continue;
+                        for (int k = 0; k < cs.Count; k++) { var c = cs[k]; if (c != null && cardIds.Add(c.ID)) _gsNewCards[i] = true; }
+                        if (_gsNewCards[i]) nNew++;
+                    }
+                    catch { _gsNewCards[i] = true; }
+                }
+                if (Plugin.ReplayDebug.Value) Plugin.L.LogInfo($"[rc] {nNew} state records introduce new cards ({cardIds.Count} cards)");
             }
             Plugin.L.LogInfo($"Replay timeline: {Count} records, {Steps.Count} steps, {TurnStarts.Count} turns, {Damage.Count} life-damage marks");
         }
@@ -1195,7 +1237,7 @@ namespace FuruyoniReplayCapture
                 _savedVsync = QualitySettings.vSyncCount;
                 _savedVolume = AudioListener.volume;
                 _savedMaxDt = Time.maximumDeltaTime;
-                _seekFrames = 0; _seekRecs = 0; _skipGs = 0; _skipBanner = 0; PanelSeen.Clear(); SeekInstant.ResetStats(); _lastRecType = int.MinValue; RecStats.Clear();
+                _seekFrames = 0; _seekRecs = 0; _skipGs = 0; _skipBanner = 0; _keptGs = 0; _stallPi = -1; PanelSeen.Clear(); SeekInstant.ResetStats(); _lastRecType = int.MinValue; RecStats.Clear();
                 if (Plugin.ReplayDebug.Value) { try { Plugin.Cfg.Reload(); } catch { } }
             }
             Time.timeScale = SeekScale;
@@ -1230,7 +1272,7 @@ namespace FuruyoniReplayCapture
             var parts = new List<string>();
             foreach (var kv in RecStats) parts.Add($"{kv.Key}:{kv.Value.n}x/{kv.Value.t:F2}s/{kv.Value.f}f");
             parts.Sort((a, b) => float.Parse(b.Split('/')[1].TrimEnd('s')).CompareTo(float.Parse(a.Split('/')[1].TrimEnd('s'))));
-            Plugin.L.LogInfo($"[rc] seek stats: {total:F2}s, {_seekFrames} frames ({_seekFrames / Math.Max(total, 0.001f):F0} fps), {_seekRecs} records, skipped {_skipGs} states / {_skipBanner} banners, instant {SeekInstant.Completed} tweens in {SeekInstant.Rounds} rounds; panels: {string.Join(" ", PanelSeen.Select(kv => kv.Key + "x" + kv.Value))}; by type: {string.Join(" ", parts)}");
+            Plugin.L.LogInfo($"[rc] seek stats: {total:F2}s, {_seekFrames} frames ({_seekFrames / Math.Max(total, 0.001f):F0} fps), {_seekRecs} records, skipped {_skipGs} states (kept {_keptGs} with new cards) / {_skipBanner} banners, instant {SeekInstant.Completed} tweens in {SeekInstant.Rounds} rounds; panels: {string.Join(" ", PanelSeen.Select(kv => kv.Key + "x" + kv.Value))}; by type: {string.Join(" ", parts)}");
         }
 
         private static void EndSeek()

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using Il2CppCysharp.Threading.Tasks;
 using Il2CppFuruyoni.Core.Data.Messages;
 using Il2CppFuruyoniNetwork;
 using Il2CppFuruyoniUI;
@@ -49,11 +50,16 @@ namespace FuruyoniReplayCapture
         private static float Now => Time.realtimeSinceStartup;
 
         // ------------------------------------------------------------------ 单场：录像采集页右键一场比赛 → 进房间观战
-        // 复用巡房的流程（打开房间列表 → 观战 → 选视角），只针对这一场；结束时 Patches 照常自动保存并返回主菜单。
+        // 直接用房间号加入（和房间列表“观战”按钮 RoomList.OnWatchMatch 做的一样：RequestJoinAudience → 打开 WatchRoom），
+        // 不经过绚烂竞演 / 房间列表页面；之后的观战、结束时自动保存并返回主菜单都和巡房相同。
         private static ulong _onceLobby;
         private static RoomInfo _onceRoom;
         private static bool _onceHadBg;          // 进房前这场在后台观战（已停掉；进房失败时重新开始后台观战）
         private static int _onceMiss;
+        private static int _onceSide = 1;        // 观看哪一方的视角：1 = A 方（左 / 房主），2 = B 方
+        private static int _direct;              // 0 = 还没开始，3 = 已启动联机服务（稍等再申请），1 = 已申请加入（等结果），2 = 已打开观战房间界面
+        private static UniTask<AudienceLobbyInfo> _joinTask;
+        private static float _directSince, _roomShownAt = -1f;
         public static bool Once => _onceLobby != 0;
         public static ulong OnceLobby => _onceLobby;
         public static string Notice = "";
@@ -89,7 +95,7 @@ namespace FuruyoniReplayCapture
         /// 进入房间观战这一场。可以在主菜单、看录像、观战另一场时调用：不在主菜单就先像“设定 → 返回”那样退出当前画面，回到主菜单再进房。
         /// 返回 null 表示已开始，否则是不能开始的原因。
         /// </summary>
-        public static string WatchNow(RoomInfo r)
+        public static string WatchNow(RoomInfo r, int side = 1)
         {
             if (r == null) return "房间信息无效";
             if (ReplayControl.Busy) return "录像正在载入，请稍等";
@@ -112,6 +118,7 @@ namespace FuruyoniReplayCapture
             if (_onceHadBg) MultiWatch.StopDiscard(r.LobbyId, handOver: true);
             _onceLobby = r.LobbyId;
             _onceRoom = r;
+            _onceSide = side == 2 ? 2 : 1;
             _onceMiss = 0;
             Skip.Remove(r.LobbyId);
             _lastWatchClick = -999f;
@@ -146,6 +153,13 @@ namespace FuruyoniReplayCapture
             if (!MultiWatch.CanWatch(r)) { Note("这场比赛已经不能观战了，没有恢复后台观战"); return; }
             MultiWatch.StartManual(r);
             Note($"已恢复后台观战：{r.Name1} vs {r.Name2}");
+        }
+
+        /// <summary>右键进房时用选定的一方视角，巡房一律 A 方。</summary>
+        private static void ViewSide(WatchRoom wr)
+        {
+            if (Once && _onceSide == 2) wr.ViewSideB();
+            else wr.ViewSideA();
         }
 
         private static void AbortOnce(string why)
@@ -186,6 +200,89 @@ namespace FuruyoniReplayCapture
             _busyUntil = 0; _lastRefresh = -999f; _noCandidates = false; _joiningSince = 0;
             _watchRoomSeen = 0; _clickedView = false; _notMenuSince = 0; _navStartedAt = -999f;
             _inGameSince = 0; _loggedDataFlow = false;
+            _direct = 0; _roomShownAt = -1f;
+        }
+
+        /// <summary>每帧：右键进房间时尽快推进（申请加入的结果、观战房间界面出来后立即选视角），不用等每秒一次的 Tick。</summary>
+        public static void Frame()
+        {
+            if (!Once || _leaving || Patches.EndHandling || _inGameSince > 0) return;
+            float now = Now;
+            try
+            {
+                if (_direct == 0)
+                {
+                    if (now < _busyUntil || !InMenu() || Object.FindObjectOfType<MenuPage>() == null) return;
+                    // 和点“绚烂竞演”时一样先启动联机用的本地服务（MenuPage.OnBattleOnlineMode → StartNewServer(2)），
+                    // 否则加入请求发不出去，游戏会提示“加入失败”
+                    var client = FuruyoniClient.Instance;
+                    if (client == null) { AbortOnce("联机模块还没准备好"); return; }
+                    client.StartNewServer((GameNetworkType)2);
+                    _direct = 3;
+                    _directSince = now;
+                    Status = "进入房间";
+                    return;
+                }
+                if (_direct == 3)
+                {
+                    if (now - _directSince < 0.5f) return;
+                    StartDirectJoin(now);
+                    return;
+                }
+                if (_direct == 1)
+                {
+                    var st = _joinTask.Status;
+                    if (st == UniTaskStatus.Pending)
+                    {
+                        if (now - _directSince > JoinTimeout) AbortOnce("加入房间超时");
+                        return;
+                    }
+                    if (st != UniTaskStatus.Succeeded) { AbortOnce(st == UniTaskStatus.Canceled ? "加入房间被取消" : "加入房间失败"); return; }
+                    var info = _joinTask.GetAwaiter().GetResult();
+                    if (info == null) { AbortOnce("房间不允许观战（可能已经结束）"); return; }
+                    _direct = 2;
+                    _directSince = now;
+                    Plugin.L.LogInfo($"[watch] joined lobby {_onceLobby} as audience after {now - _joiningSince:F1}s, opening WatchRoom");
+                    MenuScene.UIManager.OpenPanel("WatchRoom", new Il2CppNekonabe.Framework.UI.IUIArgs(info.Pointer), false).Forget();
+                    return;
+                }
+                // _direct == 2：观战房间界面拿到房间信息后马上选 A 方视角
+                var wr = Object.FindObjectOfType<WatchRoom>();
+                if (wr == null || !wr.Visibility || wr._audienceSnapInfo == null)
+                {
+                    if (now - _directSince > WatchRoomTimeout) AbortOnce("观战房间界面没有打开");
+                    return;
+                }
+                if (_roomShownAt < 0) { _roomShownAt = now; return; }
+                if (now - _roomShownAt < 0.3f) return;
+                Status = "entering game view";
+                Plugin.L.LogInfo($"[watch] WatchRoom ready, viewing side {(_onceSide == 2 ? "B" : "A")} of lobby {_onceLobby}");
+                _clickedView = true;
+                _watchRoomSeen = _roomShownAt;
+                _inGameSince = now;
+                _joiningSince = 0;
+                ViewSide(wr);
+                _busyUntil = now + 3f;
+            }
+            catch (Exception e) { AbortOnce("进入房间出错：" + e.Message); Plugin.L.LogWarning($"[watch] direct join: {e}"); }
+        }
+
+        private static void StartDirectJoin(float now)
+        {
+            var lobby = FuruyoniClient.Lobby;
+            if (lobby == null) { AbortOnce("还没有连接到大厅"); return; }
+            var msg = new JoinRoomMessage();
+            msg.LobbyId = _onceLobby;
+            _currentLobby = _onceLobby;
+            _currentName = _onceRoom != null ? $"{_onceRoom.Name1} vs {_onceRoom.Name2}" : _onceLobby.ToString();
+            Skip[_onceLobby] = now + FailedCooldown;
+            _lastWatchClick = now;
+            _joiningSince = now;
+            _directSince = now;
+            _direct = 1;
+            Status = "joining " + _currentName;
+            Plugin.L.LogInfo($"[watch] direct join lobby {_onceLobby}: {_currentName}");
+            _joinTask = lobby.RequestJoinAudience(msg);
         }
 
         private static bool _loggedDataFlow;
@@ -309,10 +406,10 @@ namespace FuruyoniReplayCapture
                 if (!_clickedView && now - _watchRoomSeen > 2f)
                 {
                     Status = "entering game view";
-                    Plugin.L.LogInfo($"WatchRoom shown, viewing side A of lobby {_currentLobby}.");
+                    Plugin.L.LogInfo($"WatchRoom shown, viewing side {(Once && _onceSide == 2 ? "B" : "A")} of lobby {_currentLobby}.");
                     _clickedView = true;
                     _inGameSince = now;
-                    watchRoom.ViewSideA();
+                    ViewSide(watchRoom);
                     _busyUntil = now + 3f;
                 }
                 else if (now - _watchRoomSeen > WatchRoomTimeout)
@@ -326,6 +423,9 @@ namespace FuruyoniReplayCapture
                 return;
             }
             _watchRoomSeen = 0; _clickedView = false;
+
+            // ---------- 右键进房间：直接加入，由 Frame 推进，不走房间列表 ----------
+            if (Once) return;
 
             // ---------- 刚点了观战，等待结果 ----------
             if (_joiningSince > 0)

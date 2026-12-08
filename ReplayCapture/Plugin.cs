@@ -15,7 +15,7 @@ namespace FuruyoniReplayCapture
     {
         public const string Guid = "local.furuyoni.replaycapture";
         public const string Name = "Furuyoni Replay Capture";
-        public const string Version = "0.7.0";
+        public const string Version = "0.8.0";
 
         internal static ManualLogSource L;
         internal static BepInEx.Configuration.ConfigFile Cfg;
@@ -169,6 +169,7 @@ namespace FuruyoniReplayCapture
 
             MultiWatch.Frame();
             ReplayControl.Frame();
+            Patrol.Frame();
             Addons.Call(Addons.Frame, "addon");
 #if WEB
             WebServer.Pump();

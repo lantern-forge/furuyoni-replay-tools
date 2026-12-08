@@ -17,7 +17,8 @@ namespace FuruyoniReplayCapture
         public static void Update()
         {
             Visible = false;
-            if (Panel.Visible || ReplayControl.Active) return;
+            // 对战画面（自己打、看录像、观战）载入时不显示：直接进房观战时主菜单底栏不会淡出，只看底栏会误显示
+            if (Panel.Visible || ReplayControl.Active || Patrol.InBattle()) return;
             try
             {
                 if ((_anchor == null || _anchor.WasCollected) && Time.realtimeSinceStartup >= _nextFind)
