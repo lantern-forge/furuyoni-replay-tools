@@ -625,6 +625,13 @@ namespace FuruyoniReplayCapture
 
         private static int _hoverSeason = -1;
         private static GUIStyle _wrap;
+        /// <summary>鼠标旁边显示一张卡的大图和效果文字。</summary>
+        public static void CardZoom(string num, int season = -1)
+        {
+            _hoverSeason = season;
+            DrawCardZoom(num, Ui.LW, Ui.LH);
+        }
+
         private static void DrawCardZoom(string num, float W, float H)
         {
             var sp = Art.Card(num);

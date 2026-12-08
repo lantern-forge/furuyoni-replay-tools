@@ -55,6 +55,7 @@
 - **双击 .bat 窗口一闪而过 / 提示无法运行脚本**：右键 `安装或更新.bat` → 以管理员身份运行；或者把解压出来的文件夹移到桌面再试。
 - **安装出错**：窗口会停住显示原因，截图后到 [Issues](../../issues) 反馈。
 - **没有段位**：段位是从大厅数据里记下来的，装 mod 之前的录像没有段位记录。
+- **启动游戏时闪过一个黑色窗口**：那是 mod 加载器的日志窗口，mod 加载完会自动隐藏，不用管它。
 
 ## 使用的第三方组件
 [BepInEx](https://github.com/BepInEx/BepInEx)（LGPL-2.1）、[Il2CppDumper](https://github.com/Perfare/Il2CppDumper)（MIT）、

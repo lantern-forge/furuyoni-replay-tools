@@ -5,3 +5,4 @@ dist/
 *.user
 __pycache__/
 ReplayCapture/web.local
+ReplayCapture/local/

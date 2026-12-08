@@ -93,6 +93,7 @@ namespace FuruyoniReplayCapture
             File = filename; ShowHand = showHand; ViewAs = _nextViewAs; _nextViewAs = 0;
             _inLoad = true;
             LiveSpectate = false;
+            FromFile = true; _fileInBattle = false;
             _replayStarted = false; _idleFrames = 0;
             _recordsPtr = IntPtr.Zero;
             Plugin.L.LogInfo($"LoadReplay {filename} showHand={showHand} viewAs={ViewAs}");
@@ -303,6 +304,7 @@ namespace FuruyoniReplayCapture
             SeekInstant.Frame();
 
             if (_reloadStage == 1) { ReloadWaitMenu(now); return; }
+            if (_reloadStage == 4) { ReloadWaitPage(now); return; }
             if (_reloadStage == 3) { ReloadWaitUnload(now); return; }
             if (!Active || _rm == null) { if (_reloadStage == 2 && now > _reloadDeadline) AbortReload("载入超时"); return; }
 
@@ -348,15 +350,33 @@ namespace FuruyoniReplayCapture
         /// <summary>正在实时观战（观战画面也有回放按钮，但不能用控制条）。收到观战记录时置位，载入录像文件时清除。</summary>
         public static bool LiveSpectate;
 
+        /// <summary>
+        /// 当前对战画面是从录像文件载入的（LoadReplay 置位；进过对战画面后离开超过 3 秒清除）。
+        /// 自己打对局时场上也有 UIReplayButtons，不能只看它。
+        /// </summary>
+        public static bool FromFile;
+        private static bool _fileInBattle;
+        private static float _fileLeftAt = -1f;
+
         private static void Detect(float now)
         {
             bool was = Active;
-            if (LiveSpectate && !Patrol.InBattle()) LiveSpectate = false;   // 观战结束、对战场景已卸载
+            bool inBattle = Patrol.InBattle();
+            if (LiveSpectate && !inBattle) LiveSpectate = false;   // 观战结束、对战场景已卸载
+            if (FromFile)
+            {
+                if (inBattle) { _fileInBattle = true; _fileLeftAt = -1f; }
+                else if (_fileInBattle)
+                {
+                    if (_fileLeftAt < 0) _fileLeftAt = now;
+                    else if (now - _fileLeftAt > 3f) { FromFile = false; _fileInBattle = false; _fileLeftAt = -1f; }
+                }
+            }
             try
             {
                 _buttons = Object.FindObjectOfType<UIReplayButtons>();
                 _rm = ReplayManager.Instance;
-                Active = !LiveSpectate && _buttons != null && _rm != null && _rm.Records != null && _rm.Records.Count > 0;
+                Active = FromFile && !LiveSpectate && _buttons != null && _rm != null && _rm.Records != null && _rm.Records.Count > 0;
             }
             catch { Active = false; }
             if (Active && !was) { _activeSince = now; Plugin.L.LogInfo($"Replay screen detected{SeekClock()}"); }
@@ -1018,8 +1038,9 @@ namespace FuruyoniReplayCapture
             if (!InMenu()) return "请先回到主菜单再播放";
             try
             {
-                LoadAndSwitch(name, showHand, viewAs);
-                _reloadStage = 2; _reloadTarget = -1; _reloadDeadline = Time.realtimeSinceStartup + 40f;
+                File = name; ShowHand = showHand; ViewAs = viewAs;
+                _reloadTarget = -1;
+                StartFromMenu(Time.realtimeSinceStartup);
                 return null;
             }
             catch (Exception e) { Plugin.L.LogError($"Open replay: {e}"); return "打开失败：" + e.Message; }
@@ -1092,13 +1113,55 @@ namespace FuruyoniReplayCapture
             if (Active || !InMenu()) { _menuSince = -1; return; }
             if (_menuSince < 0) { _menuSince = now; return; }
             if (now - _menuSince < 0.3f) return;
+            try { StartFromMenu(now); }
+            catch (Exception e) { AbortReload("载入失败：" + e.Message); }
+        }
+
+        /// <summary>
+        /// 在主菜单开始播放 File。游戏只从“回放”页进入录像，看完点“回到主介面”时 MenuScene.RecoverScene 会关掉最上层的页面再打开主菜单；
+        /// 最上层不是回放页（例如刚启动、页面栈是空的）时它会一直卡在 Loading 黑屏。所以先像点“回放”按钮那样打开回放页，再载入录像。
+        /// </summary>
+        private static void StartFromMenu(float now)
+        {
+            string page = MenuPageName();
+            if (page == "ReplayPage") { LaunchFile(now); return; }
             try
             {
-                LoadAndSwitch(File, ShowHand, ViewAs);
-                _reloadStage = 2;
-                _reloadDeadline = now + 40f;
+                var bm = Object.FindObjectOfType<BottomMenu>();
+                if (bm == null) { Plugin.L.LogWarning($"[rc] no BottomMenu (page={page}), launching directly"); LaunchFile(now); return; }
+                bm.EnterReplayPage();
             }
+            catch (Exception e) { Plugin.L.LogWarning($"[rc] EnterReplayPage: {e.Message}"); LaunchFile(now); return; }
+            _reloadStage = 4;
+            _pageSince = -1f;
+            _reloadDeadline = now + 5f;
+        }
+
+        private static float _pageSince = -1f;
+
+        private static void ReloadWaitPage(float now)
+        {
+            if (MenuPageName() == "ReplayPage")
+            {
+                if (_pageSince < 0) { _pageSince = now; return; }
+                if (now - _pageSince < 0.3f) return;     // 等打开页面的动画走完
+            }
+            else if (now < _reloadDeadline) return;
+            else Plugin.L.LogWarning($"[rc] replay page did not open (page={MenuPageName()}), launching anyway");
+            try { LaunchFile(now); }
             catch (Exception e) { AbortReload("载入失败：" + e.Message); }
+        }
+
+        private static void LaunchFile(float now)
+        {
+            LoadAndSwitch(File, ShowHand, ViewAs);
+            _reloadStage = 2;
+            _reloadDeadline = now + 40f;
+        }
+
+        private static string MenuPageName()
+        {
+            try { return MenuScene.Instance?.CurrentPageName ?? ""; } catch { return ""; }
         }
 
         /// <summary>与录像页“播放”按钮相同：LoadReplay，然后发 SwitchBattleScene 事件切到对战画面。</summary>
@@ -1254,15 +1317,7 @@ namespace FuruyoniReplayCapture
                 _anchor = a;
                 var ball = Ui.R(a.x - BallD / 2, a.y + H / 2 - BallD / 2, BallD, BallD);
                 BarRect = ball;
-                bool hot = _grip.Down || ball.Contains(e.mousePosition);
-                var old = GUI.color;
-                GUI.color = new Color(0.08f, 0.08f, 0.1f, hot ? 0.95f : 0.82f);
-                GUI.DrawTexture(ball, Circle());
-                GUI.color = new Color(1f, 0.9f, 0.5f, hot ? 1f : 0.85f);
-                var ring = new Rect(ball.x + 3 * Ui.U, ball.y + 3 * Ui.U, ball.width - 6 * Ui.U, ball.height - 6 * Ui.U);
-                GUI.DrawTexture(ring, Ring());
-                GUI.color = old;
-                Ui.Text(ball, "回放", 14, TextAnchor.MiddleCenter, true);
+                DrawBall(ball, "回放", _grip.Down || ball.Contains(e.mousePosition));
                 Grip(ball);
                 return;
             }
@@ -1339,6 +1394,19 @@ namespace FuruyoniReplayCapture
             if (_grip.Dragging) _anchor = e.mousePosition / Ui.U - _moveOffset;
             if (r == PressDrag.Result.DragEnd) Plugin.ReplayBarPos.Value = $"{_anchor.Value.x:F0},{_anchor.Value.y:F0}";
             else if (r == PressDrag.Result.Click) { _collapsed = !_collapsed; if (!_collapsed) _sideDirty = true; }
+        }
+
+        /// <summary>悬浮球：深色圆底 + 金色圆环 + 文字（回放控制条等共用）。</summary>
+        public static void DrawBall(Rect ball, string label, bool hot)
+        {
+            var old = GUI.color;
+            GUI.color = new Color(0.08f, 0.08f, 0.1f, hot ? 0.95f : 0.82f);
+            GUI.DrawTexture(ball, Circle());
+            GUI.color = new Color(1f, 0.9f, 0.5f, hot ? 1f : 0.85f);
+            var ring = new Rect(ball.x + 3 * Ui.U, ball.y + 3 * Ui.U, ball.width - 6 * Ui.U, ball.height - 6 * Ui.U);
+            GUI.DrawTexture(ring, Ring());
+            GUI.color = old;
+            Ui.Text(ball, label, 14, TextAnchor.MiddleCenter, true);
         }
 
         /// <summary>悬浮球用的圆形 / 圆环贴图（抗锯齿边缘）。</summary>

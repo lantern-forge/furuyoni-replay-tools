@@ -24,7 +24,8 @@ namespace FuruyoniReplayCapture
             // 鼠标在面板上时屏蔽游戏界面的点击，避免点穿
             var mp = new Vector2(Input.mousePosition.x, Screen.height - Input.mousePosition.y);
             bool over = Visible || (ReplayControl.BarVisible && (ReplayControl.BarRect.Contains(mp) || ReplayControl.PopupRect.Contains(mp) || ReplayControl.ListBridge.Contains(mp)))
-                        || (HomeButton.Visible && HomeButton.Rect.Contains(mp));
+                        || (HomeButton.Visible && HomeButton.Rect.Contains(mp))
+                        || Addons.Blocks(mp);
             // 注意：EventSystem 被禁用后 EventSystem.current 会变成 null，所以要记住被禁用的那个对象，之后恢复它
             if (over == _blockingUi) return;
             _blockingUi = over;
@@ -96,6 +97,8 @@ namespace FuruyoniReplayCapture
             Ui.Text(Ui.R(14, y, 140, h), "<b>录像采集</b>", 22);
             if (GUI.Button(Ui.R(130, y + 2, 80, 28), "录像库")) { Tab = 1; LibraryView.OnShow(); return; }
             Ui.Text(Ui.R(222, y, 600, h), $"<color=#a8a8a8>Furuyoni 录像工具 {Plugin.Version}　·　{Plugin.PanelHotkey.Value} 打开/关闭</color>", 14);
+            float topX = LW - 104 - 8;
+            if (Addons.TopBar != null) { try { topX = Addons.TopBar(topX, y + 2); } catch (Exception ex) { Plugin.L.LogError($"[addon topbar] {ex}"); } }
             if (GUI.Button(Ui.R(LW - 104, y + 2, 92, 28), "关闭 (Esc)")) Visible = false;
             y += h + 14;
 

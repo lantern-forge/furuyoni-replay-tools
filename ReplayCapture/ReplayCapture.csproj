@@ -15,6 +15,8 @@
     <!-- 局域网网页版录像库：只在本地有 web.local 文件时编译进去（公开发布的版本不带）；也可以用 -p:WebViewer=true/false 指定 -->
     <WebViewer Condition="'$(WebViewer)' == '' And Exists('$(MSBuildThisFileDirectory)web.local')">true</WebViewer>
     <DefineConstants Condition="'$(WebViewer)' == 'true'">$(DefineConstants);WEB</DefineConstants>
+    <!-- local\ 目录里的本地附加功能（不进仓库）：有这个目录时编译进去；打包发布用 -p:LocalAddons=false 排除 -->
+    <LocalAddons Condition="'$(LocalAddons)' == '' And Exists('$(MSBuildThisFileDirectory)local')">true</LocalAddons>
   </PropertyGroup>
 
   <ItemGroup>
@@ -26,6 +28,10 @@
     <Reference Include="$(BepInExDir)\core\Il2CppInterop.Common.dll" Private="false" />
     <!-- Interop assemblies: generated with tools\scripts\regen-interop.ps1 (see README) -->
     <Reference Include="$(BepInExDir)\interop\*.dll" Private="false" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(LocalAddons)' != 'true'">
+    <Compile Remove="local\**" />
   </ItemGroup>
 
   <ItemGroup>

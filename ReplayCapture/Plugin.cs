@@ -11,11 +11,11 @@ using UnityEngine;
 namespace FuruyoniReplayCapture
 {
     [BepInPlugin(Guid, Name, Version)]
-    public class Plugin : BasePlugin
+    public partial class Plugin : BasePlugin
     {
         public const string Guid = "local.furuyoni.replaycapture";
         public const string Name = "Furuyoni Replay Capture";
-        public const string Version = "0.6.4";
+        public const string Version = "0.7.0";
 
         internal static ManualLogSource L;
         internal static BepInEx.Configuration.ConfigFile Cfg;
@@ -49,6 +49,9 @@ namespace FuruyoniReplayCapture
         internal static ConfigEntry<bool> LibListCollapsed;
         internal static ConfigEntry<bool> ReplayDebug;
         internal static ConfigEntry<bool> ShowBothHands;
+
+        /// <summary>本地附加功能的初始化（ReplayCapture\local\ 里实现；没有时编译器直接去掉这次调用）。</summary>
+        static partial void LoadLocal(ConfigFile cfg);
 
         public override void Load()
         {
@@ -116,6 +119,10 @@ namespace FuruyoniReplayCapture
             SeekInstant = Config.Bind("Replay", "SeekInstant", true,
                 "跳转时让游戏等待的动画和延时立即完成（需要 SeekSkip 也开着）。");
 
+            ConsoleFix.DisableQuickEdit();
+            ConsoleFix.Hide();
+            LoadLocal(Config);
+
             ClassInjector.RegisterTypeInIl2Cpp<Scheduler>();
             AddComponent<Scheduler>();
 
@@ -162,11 +169,12 @@ namespace FuruyoniReplayCapture
 
             MultiWatch.Frame();
             ReplayControl.Frame();
+            Addons.Call(Addons.Frame, "addon");
 #if WEB
             WebServer.Pump();
-            if (Panel.Visible || WebServer.NeedsCards) CardRenderer.Frame();
+            if (Panel.Visible || WebServer.NeedsCards || Addons.Any(Addons.NeedsCards)) CardRenderer.Frame();
 #else
-            if (Panel.Visible) CardRenderer.Frame();
+            if (Panel.Visible || Addons.Any(Addons.NeedsCards)) CardRenderer.Frame();
 #endif
 
             if (now >= _nextTick)
@@ -190,6 +198,11 @@ namespace FuruyoniReplayCapture
             catch (Exception e) { Plugin.L.LogError($"Panel: {e}"); Panel.Visible = false; }
             try { Panel.Setup(); ReplayControl.Draw(); HomeButton.Draw(); }
             catch (Exception e) { Plugin.L.LogError($"ReplayBar: {e}"); }
+            if (!Panel.Visible && Addons.Gui != null)
+            {
+                Panel.Setup();
+                Addons.Call(Addons.Gui, "addon gui");
+            }
         }
     }
 }
