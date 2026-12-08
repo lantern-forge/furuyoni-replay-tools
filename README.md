@@ -1,29 +1,53 @@
 # Furuyoni Digital 录像工具
 
-给《桜降る代に決闘を Digital》（Furuyoni Digital，Steam）用的录像 mod：
-后台观战并自动保存别人的对局、带阵容/卡组/段位的录像库和回放控制条。
+**看高手怎么打，复盘自己的对局。** 《桜降る代に決闘を Digital》（Furuyoni Digital，Steam）的录像 mod。
 
-> 非官方 mod，与游戏开发/发行方无关。使用风险自负。
+[![最新版本](https://img.shields.io/github/v/release/lantern-forge/furuyoni-replay-tools?label=%E6%9C%80%E6%96%B0%E7%89%88%E6%9C%AC)](../../releases/latest)
+[![下载次数](https://img.shields.io/github/downloads/lantern-forge/furuyoni-replay-tools/total?label=%E4%B8%8B%E8%BD%BD)](../../releases)
 
-## 功能一览
-- **录像库**：主菜单左下角的「录像库」按钮。列出全部录像（游戏自带列表只显示最近 100 个），
-  显示双方 3 选 1 禁阵容、胜者、段位和完整牌组（游戏原版卡面，鼠标悬停放大看效果）；
-  可按女神（组合 / 单选）、赛季、卡池、段位、收藏、玩家名或备注筛选；可收藏、写备注、删除（移到回收站）；
-  选任一方视角播放，默认公开双方手牌。左侧列表可拖动右边的竖条调宽度，点一下收起/展开。
-  录像里的卡如果在之后的赛季被改订过，卡面上会标出「S2-1已改动」这样的提示（录像里显示的是改动前的版本）。
-- **录像采集**：按 **F9** 打开。
-  - 右侧列出当前所有正在进行、可以观战的比赛（双方名字、段位、阵容（被禁的女神打叉）、赛季/卡池/规则）。
-    - **左键**：在后台观战，结束时自动保存；再点一次停止并丢弃。
-    - **右键**：先选择看哪一方的视角，然后直接进入房间在画面上观战，结束时自动保存（看录像或观战别的比赛时也能直接切过去）。
-      先左键再右键的比赛，中途退出或切走后会回到后台继续采集，最后只保存一份。
-  - 左侧「批量采集」：设好赛季 / 卡池 / 规则 / 最低段位，打开「后台观战」就会自动观战所有符合条件的比赛（可设同时观战上限）。
-  - 后台观战不占用游戏画面，自己打对局时也可以开着。
-  - 后台观战和自己打的对局都会记下双方段位。
-- **回放控制条**：看回放时出现在屏幕顶部。左端把手按住拖动、点一下收起成悬浮球（悬浮球也能拖，点一下展开）。
-  - 单步前进/后退、跳到上/下一回合、调速度、拖动进度条；随时切换视角、公开/隐藏对手手牌。
-    后退和切换都不用回主菜单，约 1 秒内就到。
-  - 鼠标移到进度条上，会列出该回合的每一步，点一下就跳过去。
-  - 快捷键：空格 播放/暂停，←/→ 单步，↑/↓ 或 PageUp/PageDown 跳回合。
+### [⬇ 下载最新版](../../releases/latest)　·　一键安装　·　一键卸载
+
+![主菜单](docs/images/menu.webp)
+
+装好后主菜单左下角多一个「录像库」，按 **F9** 打开录像采集。
+
+## 观战：阵容一目了然，选好视角直接进房
+
+| 正在进行的比赛 | 右键选择视角 |
+|:-:|:-:|
+| ![观战列表](docs/images/rooms.png) | ![选择视角](docs/images/pick-side.png) |
+
+- **左键**：后台观战，不占画面，结束自动保存。
+- **右键**：选一方视角，进房在画面上看。
+- **批量采集**：设好赛季 / 卡池 / 规则 / 段位，自动观战所有符合条件的比赛。
+
+## 录像库：阵容、胜负、完整牌组
+
+![录像库](docs/images/library.webp)
+
+全部录像都在（不止最近 100 个），可按女神、赛季、卡池、段位、玩家名筛选，收藏、写备注。鼠标悬停看卡面：
+
+![卡面放大](docs/images/card-zoom.webp)
+
+## 回放控制条：像看视频一样复盘
+
+![回放控制条](docs/images/controls.webp)
+
+单步前进 / 后退、跳回合、拖进度条、切换视角，鼠标移到进度条上可直接跳到某一步。
+快捷键：空格 播放/暂停，←/→ 单步，↑/↓ 跳回合。
+
+> 非官方 mod，与游戏开发 / 发行方无关。
+
+<details>
+<summary><b>English</b></summary>
+
+A replay mod for **Furuyoni Digital** (桜降る代に決闘を Digital / Sakura Arms) on Steam:
+auto-spectate and save live matches, a live match list with pick/ban lineups (right-click to spectate either side),
+a replay library with decks and filters, and a replay control bar (step, seek, switch perspective).
+
+**Install**: download the installer zip from [Releases](../../releases/latest), close the game, run `安装或更新.bat`. Press **F9** in game. UI is in Chinese.
+
+</details>
 
 ## 安装
 1. 在 [Releases](../../releases) 页面下载 `FuruyoniReplayCapture-v*-installer.zip`，解压到任意位置（桌面也行）。
